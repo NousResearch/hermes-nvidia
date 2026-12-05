@@ -340,6 +340,25 @@ def render_config(kind: str, *, gw: Path, name: str, port: int, root: Path, iden
                   f"state_dir = {_toml_str(gw / 'mxc-state')}",
                   'backend = "process_container"', "pc_least_privilege = false", "pc_capabilities = []",
                   "pc_allow_local_network = true", "pc_minimal_env = false", "debug = false", "etw_audit = false"]
+    elif kind == "podman":
+        from .compat import podman_socket
+
+        images = ident.get("images") or {}
+        sock = podman_socket()
+        if sock is None:
+            raise DriverUnavailable("Podman's API socket is off (systemctl --user enable --now podman.socket)")
+        lines += [f'bind_address = "127.0.0.1:{int(port)}"', 'compute_driver = "podman"',
+                  'policy_validation_failure_mode = "fail_closed"', 'config_delivery_mode = "push"', "",
+                  "[openshell.gateway.mtls_auth]", "enabled = true", "",
+                  "[openshell.gateway.ocsf_log]", f"path = {_toml_str(gw / 'ocsf' / 'gateway-ocsf.jsonl')}", "",
+                  # Rootless Podman maps the host user to root in the container; keep-id maps it to itself, so
+                  # the workload (run as the host user) can write the same-path bind mounts it is given.
+                  "[openshell.drivers.podman]", f"socket_path = {_toml_str(sock)}", 'userns = "keep-id"',
+                  "allow_driver_config = true", "enable_bind_mounts = true",
+                  f"network_name = {_toml_str(name)}", 'image_pull_policy = "never"',
+                  f"supervisor_image = {_toml_str(images['openshell-supervisor']['ref'])}",
+                  f"sandbox_runtime_image = {_toml_str(images['openshell-sandbox']['ref'])}", "",
+                  "[openshell.drivers.podman.resource_admission]", "enabled = false"]
     else:
         raise DriverUnavailable(f"no OpenShell gateway driver {kind!r} on this platform")
     return "\n".join(lines) + "\n"
@@ -353,7 +372,7 @@ def service_spec(kind: str, *, gw: Path, port: int, root: Path, ident: dict,
     env = {"XDG_CONFIG_HOME": str(gw / "xdg-config"), "XDG_STATE_HOME": str(gw / "state"),
            "XDG_DATA_HOME": str(gw / "data"), "OPENSHELL_SYSTEM_GATEWAY_DIR": str(gw / "cli-system")}
     argv = [str(gateway_bin), "--config", str(gw / "gateway.toml")]
-    if kind == "docker":
+    if kind in ("docker", "podman"):
         # Local mTLS from this gateway's own PKI (server cert, client CA, sandbox JWT key).
         env["OPENSHELL_LOCAL_TLS_DIR"] = str(gw / "pki")
     else:
@@ -524,7 +543,9 @@ def _log_tail(gw: Path, lines: int = 6) -> str:
 def kind_for(platform: Optional[str] = None) -> str:
     key = platform or inst.platform_key()
     if key == "linux":
-        return "docker"
+        from .compat import linux_engine
+
+        return linux_engine() or "docker"
     if key == "windows":
         return "mxc"
     raise DriverUnavailable(f"no private OpenShell gateway for {key} yet (Linux and Windows only)")
@@ -661,7 +682,7 @@ def _result(root: Path, gw: Path, name: str, ident: dict, port: int, *, kind: st
         out["pending"] = pending
     if sandboxes:
         out["sandboxes"] = sandboxes
-    if kind == "docker" and base_image:
+    if kind in ("docker", "podman") and base_image:
         from .base_image import ensure_base_image
 
         out["image"] = ensure_base_image(root, container_cli, run=run)["tag"]

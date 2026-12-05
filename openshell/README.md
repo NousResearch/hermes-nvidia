@@ -16,13 +16,13 @@ The plugin supports Windows 11 and Linux, on x64 and arm64. macOS is not support
 | Platform | Isolation |
 |---|---|
 | Windows 11 | Microsoft MXC process containers |
-| Linux | Docker |
+| Linux | Docker, or rootless Podman |
 
 ## Requirements
 
 - **Windows:** Windows 11 24H2 or newer with the September 2026 update. See
   [Set up Windows](docs/setup-windows.md).
-- **Linux:** x86_64 or aarch64 with glibc, Linux 6.2 or newer, Docker and a systemd user session.
+- **Linux:** x86_64 or aarch64 with glibc, Linux 6.2 or newer, Docker or rootless Podman, and a systemd user session.
   See [Set up Linux](docs/setup-linux.md).
 - **Hermes:** v0.23.6 or newer. See [Install Hermes](docs/install.md#install-hermes).
 - **A profile** other than the default one, with a model whose context is at least 64K tokens.
