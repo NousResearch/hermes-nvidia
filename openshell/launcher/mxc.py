@@ -42,7 +42,11 @@ def preflight(exe: Path) -> dict:
     except ValueError as exc:
         raise DriverUnavailable(f"wxc-exec --probe gave no JSON (exit {probe.returncode}): "
                                 f"{(probe.stderr or probe.stdout)[-300:]}") from exc
-    probes = facts.get("probes") or {}
+    if not isinstance(facts, dict):
+        raise DriverUnavailable(f"wxc-exec --probe gave non-object JSON (exit {probe.returncode})")
+    probes = facts.get("probes")
+    if not isinstance(probes, dict):
+        probes = {}
     problems = []
     # MXC defaults fallback.allowDaclMutation to true and, on a host that needs it, writes ACEs onto
     # the granted paths. OpenShell's request turns that off, but such a host cannot enforce the policy
