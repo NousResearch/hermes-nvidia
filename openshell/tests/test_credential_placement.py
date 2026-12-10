@@ -81,6 +81,12 @@ def _where(route):
     return route["host"], route["port"], route["placement"], route["name"]
 
 
+def _names_of_the_catalog_plugin(plugin):
+    """The provider names Hermes's own table hands to a plugin of its catalog; none where it has no such row."""
+    table = getattr(pytest.importorskip("hermes_cli.left_core_migration"), "LEFT_CORE", ())
+    return {name for row in table if row.plugin == plugin for name in row.providers}
+
+
 # -- discovery ------------------------------------------------------------------------------------------------
 
 def test_every_model_route_of_the_profile_is_read_from_the_pin_with_its_place_on_the_wire(layout):
@@ -101,7 +107,10 @@ def test_every_model_route_of_the_profile_is_read_from_the_pin_with_its_place_on
     assert OD.wire_placement({"provider": "custom"}, native, "k") == ("bearer", None, False)
     assert OD.wire_placement({"provider": "google"}, native, "k") == ("header", "x-goog-api-key", False)
     shipped = [p for p in pytest.importorskip("providers").bundled_profiles() if p.name == "gemini"]
-    assert [set(OD._GEMINI_NAMES)] == [{p.name, *p.aliases} for p in shipped]  # the names Hermes itself goes by
+    if shipped:  # the names Hermes itself goes by, where it ships the provider
+        assert [set(OD._GEMINI_NAMES)] == [{p.name, *p.aliases} for p in shipped]
+    else:  # and where a plugin of its catalog registers the provider: each is a name Hermes hands to that plugin
+        assert set(OD._GEMINI_NAMES) <= _names_of_the_catalog_plugin("google")
     assert routes["AUX_KEY"]["label"] == "Auxiliary model (title_generation)"
     assert _where(routes["SAVED_KEY"]) == (GW, 18604, "bearer", None) and routes["SAVED_KEY"]["label"] == "Saved endpoint mine"
     assert found.changed == [] and found.withheld == ["UNUSED_TOKEN"] and found.notes == []

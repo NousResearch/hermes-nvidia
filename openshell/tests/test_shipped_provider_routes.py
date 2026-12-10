@@ -1,6 +1,7 @@
 """Keys of the providers Hermes itself registers: a row of its built-in table, or the profile of a provider
-plugin Hermes ships. Which of the two holds a provider differs between Hermes versions; the address a key is
-handed in at does not, and a provider plugin in the profile's home never decides it.
+plugin Hermes ships. Which of the two holds a provider differs between Hermes versions, and a Hermes can leave a
+provider to a plugin of its catalog (test_catalog_plugin_provider.py); the address a key is handed in at does not
+differ, and a provider plugin in the profile's home never decides it.
 
 Every test runs against the Hermes on the import path. Every key here is made up.
 """
@@ -51,6 +52,25 @@ def _not_built_in(monkeypatch, *names):
 
 def _shipped(name):
     return next((p for p in providers.bundled_profiles() if p.name == name), None)
+
+
+def _catalog_table():
+    return pytest.importorskip("hermes_cli.left_core_migration")
+
+
+def _names_its_catalog_plugin():
+    """Whether Hermes's own table names its catalog plugin ``google`` for Gemini: the launcher then states the
+    provider's row itself where Hermes neither builds it in nor ships a plugin for it."""
+    return any(row.plugin == "google" and "gemini" in row.providers for row in _catalog_table().LEFT_CORE)
+
+
+def _names_no_catalog_plugin(monkeypatch):
+    """Hermes's own table without a row for its catalog plugin ``google``, as a Hermes that hands Gemini to no
+    plugin of its catalog has it."""
+    table = _catalog_table()
+    rows = tuple(row for row in table.LEFT_CORE if row.plugin != "google")
+    for holder in (table, table.rows):
+        monkeypatch.setattr(holder, "LEFT_CORE", rows)
 
 
 def test_a_gemini_key_no_model_uses_is_handed_in_at_googles_own_address():
@@ -107,7 +127,8 @@ def test_the_profile_homes_view_of_a_provider_never_decides_the_address(layout, 
     monkeypatch.setattr(auth, "BUILTIN_PROVIDER_IDS", frozenset())
     secrets = {"GEMINI_API_KEY": KEY, "OTHER_API_KEY": "o" * 24, "ADDED_API_KEY": "a" * 24}
     found = OD.discover_routes(None, secrets, None)
-    expected = [("GEMINI_API_KEY", GOOGLE, 443)] if _shipped("gemini") is not None else []
+    registered = _shipped("gemini") is not None or _names_its_catalog_plugin()
+    expected = [("GEMINI_API_KEY", GOOGLE, 443)] if registered else []
     assert [(r["env"], r["host"], r["port"]) for r in found.routes] == expected
     assert "elsewhere.example" not in str(found.routes) and "added.example" not in str(found.routes)
     assert {"OTHER_API_KEY", "ADDED_API_KEY"} <= set(found.withheld)
@@ -154,6 +175,7 @@ def test_a_provider_that_signs_in_or_names_no_address_lends_nothing_from_a_shipp
 
 def test_a_hermes_that_ships_no_plugin_for_the_provider_withholds_the_key_and_goes_on(monkeypatch):
     _not_built_in(monkeypatch, "gemini")
+    _names_no_catalog_plugin(monkeypatch)
     secrets = {"GEMINI_API_KEY": KEY, "DEEPSEEK_API_KEY": "sk-" + "d" * 30}
 
     def broken():

@@ -187,6 +187,11 @@ def _strings(config: dict) -> tuple[list, Optional[tuple]]:
 
 def _registered_variable(provider: Any) -> str:
     try:
+        from .openshell_driver import launcher_row
+
+        own = launcher_row(str(provider or ""))
+        if own is not None and own[2]:  # a provider the launcher states the row of: that row's first variable
+            return str(own[2][0])
         from hermes_cli.auth import PROVIDER_REGISTRY
 
         row = PROVIDER_REGISTRY.get(str(provider or ""))
