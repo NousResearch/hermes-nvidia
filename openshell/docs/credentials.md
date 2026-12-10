@@ -25,9 +25,13 @@ A key gets a placeholder when the profile has an address for it:
 
 - the model, the fallback models, an auxiliary model with a provider of its own, and the saved
   endpoints, as they were at switch-on;
-- every key of a provider on Hermes's built-in provider list, and a Gemini key, at that
-  provider's own address.
-  Another model of that provider then works when you choose it inside.
+- every key of a provider on Hermes's built-in provider list, at that provider's own address;
+- a Gemini key, `GOOGLE_API_KEY` or `GEMINI_API_KEY`, at Google's own address
+  `generativelanguage.googleapis.com`.
+
+Another model of such a provider then works when you choose it inside.
+On Hermes 1.0 a Gemini model also needs the `google` plugin in the profile: see
+[Known issues](known-issues.md#gemini-on-hermes-10-needs-the-google-plugin).
 
 A key of a web search service whose address Hermes itself states (Tavily, Keenable, Perplexity,
 Brave Search) is a tool's key. It gets its placeholder once the tool's category is allowed in a

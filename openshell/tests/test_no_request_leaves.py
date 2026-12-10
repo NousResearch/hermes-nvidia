@@ -16,6 +16,7 @@ pytest.importorskip("openshell.launcher.signins", reason="the sign-in report is 
 
 from signin_home import world  # noqa: E402,F401
 
+from openshell.launcher import config_keys as K  # noqa: E402
 from openshell.launcher import openshell_driver as OD  # noqa: E402
 from openshell.launcher import pins as P  # noqa: E402
 from openshell.launcher import provider_rows as R  # noqa: E402
@@ -115,6 +116,50 @@ def test_the_key_discovery_makes_no_request(world, monkeypatch, no_catalog):  # 
     assert by_env["GEMINI_API_KEY"]["placement"] == "header" and by_env["GEMINI_API_KEY"]["name"] == "x-goog-api-key"
     rows = R.host_rows(layout)  # the page, the switch and the terminal go through the same discovery
     assert {row["id"] for row in rows} >= {"key:ANTHROPIC_API_KEY", "key:OPENROUTER_API_KEY", "key:GEMINI_API_KEY"}
+    assert no_catalog == [] and world.refused == []
+
+
+def test_the_key_discovery_reads_no_plugin_catalog_and_sends_nothing(world, monkeypatch, no_catalog):  # noqa: F811
+    """A provider's key variables and address come from Hermes's code as this process holds it. No file of
+    Hermes's plugin catalog is parsed, no catalog is fetched, nothing is sent, and the provider plugins Hermes
+    ships are listed once at most, however often the keys are looked at."""
+    import urllib.request
+
+    import httpx
+
+    providers = pytest.importorskip("providers")
+    plugin_catalog = pytest.importorskip("hermes_cli.plugin_catalog")
+    read, sent, listed = [], [], []
+    for name, answer in (("load_catalog", []), ("load_catalog_live", []), ("load_catalog_cached", None),
+                         ("fetch_live_catalog", None), ("get_catalog_entry", None), ("get_live_catalog_entry", None)):
+        if hasattr(plugin_catalog, name):
+            monkeypatch.setattr(plugin_catalog, name, lambda *a, _name=name, _answer=answer, **k: read.append(_name) or _answer)
+
+    def refuse(asked):
+        sent.append(str(asked))
+        raise OSError("a test sends nothing")
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", lambda self, request: refuse(request.url))
+    monkeypatch.setattr(urllib.request.AbstractHTTPHandler, "do_open", lambda self, kind, request, **kw: refuse(request.full_url))
+    shipped = providers.bundled_profiles
+    monkeypatch.setattr(providers, "bundled_profiles", lambda: listed.append(1) or shipped())
+    world.config({"model": {"provider": "gemini", "default": "gemini-x"},
+                  "fallback_model": {"provider": "google", "model": "gemini-y"},
+                  "auxiliary": {"vision": {"provider": "anthropic", "model": "claude-x"}}})
+    (world.home / ".env").write_text("".join(f"{name}={value}\n" for name, value in KEYS.items()), encoding="utf-8")
+    layout = _layout(world)
+    for _ in range(5):
+        pin = {"models": P.model_entries(SV._read_config(layout)), "allowed": []}
+        found = OD.discover_routes(world.home, dict(KEYS), pin)
+        by_env = {route["env"]: route for route in found.routes}
+        assert (by_env["GEMINI_API_KEY"]["host"], by_env["GEMINI_API_KEY"]["name"]) == \
+            ("generativelanguage.googleapis.com", "x-goog-api-key")
+        assert found.changed == []
+        _rows, handed_in = SV.key_rows_of(found.routes, dict(KEYS))
+        assert {"GEMINI_API_KEY", "ANTHROPIC_API_KEY"} <= handed_in
+        moved = K.inline_keys({"auxiliary": {"vision": {"provider": "gemini", "api_key": "made-up-" + "k" * 24}}})
+        assert [item["env"] for item in moved] == ["GOOGLE_API_KEY"]
+    assert read == [] and sent == [] and len(listed) <= 1
     assert no_catalog == [] and world.refused == []
 
 

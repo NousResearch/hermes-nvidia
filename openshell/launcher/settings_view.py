@@ -169,6 +169,10 @@ def _takes_no_key(entry: dict) -> bool:
     provider = str(entry.get("provider") or "").strip().lower()
     if provider == "openrouter":
         return False
+    from .openshell_driver import launcher_row
+
+    if launcher_row(provider) is not None:  # a provider the launcher states the row of takes a key
+        return False
     try:
         from hermes_cli.auth import PROVIDER_REGISTRY
     except ImportError:
@@ -364,8 +368,15 @@ def _saved_endpoints(config: dict) -> list[dict]:
 
 
 def _provider_default_url(provider: str) -> str:
+    """The address a model entry of *provider* has when it names none: the launcher's own row for a provider
+    it states one of (``openshell_driver.launcher_row``), else the address Hermes registers."""
     if not provider:
         return ""
+    from .openshell_driver import launcher_row
+
+    own = launcher_row(provider)
+    if own is not None:
+        return own[3]
     try:
         from hermes_cli.auth import PROVIDER_REGISTRY
     except ImportError:
@@ -956,9 +967,15 @@ def _missing_key(item: dict, config: dict, routed: set) -> Optional[dict]:
 
 
 def _registered_envs(provider: str) -> tuple:
-    """The variables Hermes registers for an API-key provider's key; () for any other provider."""
+    """The variables Hermes registers for an API-key provider's key; () for any other provider. A provider the
+    launcher states the row of (``openshell_driver.launcher_row``) has that row's variables."""
     if provider == "openrouter":
         return ("OPENROUTER_API_KEY",)
+    from .openshell_driver import launcher_row
+
+    own = launcher_row(provider)
+    if own is not None:
+        return tuple(own[2])
     try:
         from hermes_cli.auth import PROVIDER_REGISTRY
     except ImportError:

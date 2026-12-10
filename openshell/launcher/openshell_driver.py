@@ -1079,13 +1079,26 @@ SHIPPED_PLUGIN_PROVIDERS = ("gemini",)
 # The rows read from the plugins Hermes ships, by the function that listed them. They are read once: the
 # plugins do not change while Hermes runs, and listing them imports every one.
 _SHIPPED_ROWS: dict = {}
+# The providers a Hermes leaves to a plugin of its own catalog, where neither its built-in table nor a provider
+# plugin it ships holds a row for them: provider -> (catalog plugin, name, key variables, address). The launcher
+# states such a row itself. Nothing in a profile's home supplies any of it: no file of the plugin as it is
+# installed there, no setting, no cache and no install record. The sandbox reads that home and writes most of
+# it. Each provider here is in ``SHIPPED_PLUGIN_PROVIDERS`` too, so a plugin Hermes ships for it is read first.
+CATALOG_PLUGIN_ROWS = {
+    "gemini": ("google", "Google AI Studio", ("GOOGLE_API_KEY", "GEMINI_API_KEY"),
+               "https://generativelanguage.googleapis.com/v1beta"),
+}
+# Every name a model entry can give a provider of ``CATALOG_PLUGIN_ROWS``.
+_CATALOG_ROW_NAMES = {name: "gemini" for name in _GEMINI_NAMES}
 
 
 def _hermes_rows() -> dict[str, tuple[str, str, tuple, str]]:
     """``provider -> (name, auth type, key variables, address)`` for every provider Hermes itself registers:
     the rows of its built-in table and, for a provider in ``SHIPPED_PLUGIN_PROVIDERS`` that the table does not
-    hold, the profile of the provider plugin Hermes ships. Read as registered, never as a provider plugin in a
-    profile's home overrides it: the sandbox can write that home, and the home is not what decides this."""
+    hold, the profile of the provider plugin Hermes ships. A provider that neither holds, and that Hermes leaves
+    to a plugin of its catalog, has the launcher's own row (``_catalog_rows``). Read as registered, never as a
+    provider plugin in a profile's home overrides it: the sandbox can write that home, and the home is not what
+    decides this."""
     rows: dict = {}
     try:
         from hermes_cli import auth
@@ -1102,7 +1115,48 @@ def _hermes_rows() -> dict[str, tuple[str, str, tuple, str]]:
     if any(provider not in rows for provider in SHIPPED_PLUGIN_PROVIDERS):
         for provider, row in _shipped_rows().items():
             rows.setdefault(provider, row)
+    for provider, row in _catalog_rows().items():
+        rows.setdefault(provider, row)
     return rows
+
+
+def _catalog_rows() -> dict[str, tuple[str, str, tuple, str]]:
+    """The rows of ``CATALOG_PLUGIN_ROWS`` that count on this Hermes, in the shape of ``_hermes_rows``. A row
+    counts while Hermes's own table of the features its catalog plugins supply (``LEFT_CORE``) has an entry for
+    the row's plugin that names the provider. The table is part of Hermes's code and is in memory as soon as its
+    provider registry is: no file of the plugin catalog is parsed, nothing in a profile's home is read and no
+    request is made. Empty for a Hermes without that table, and for one whose table has no such entry."""
+    try:
+        from hermes_cli import left_core_migration
+    except ImportError:
+        return {}
+    features = getattr(left_core_migration, "LEFT_CORE", None)
+    features = features if isinstance(features, (tuple, list)) else ()
+    rows: dict = {}
+    for provider, (plugin, name, envs, url) in CATALOG_PLUGIN_ROWS.items():
+        if any(getattr(feature, "plugin", None) == plugin and provider in (getattr(feature, "providers", None) or ())
+               for feature in features):
+            rows[provider] = (name, "api_key", tuple(envs), url)
+    return rows
+
+
+def launcher_provider(name: str) -> Optional[str]:
+    """The provider of ``CATALOG_PLUGIN_ROWS`` that a model entry names with *name*, while the launcher's own
+    row is the one that counts for it; None for every other name, on a Hermes whose table does not name the
+    row's plugin for the provider, and where Hermes builds the provider in or ships a plugin for it."""
+    provider = _CATALOG_ROW_NAMES.get(name)
+    row = _catalog_rows().get(provider) if provider else None
+    return provider if row is not None and _hermes_rows().get(provider) == row else None
+
+
+def launcher_row(name: str) -> Optional[tuple[str, str, tuple, str]]:
+    """The launcher's own row for the provider a model entry names with *name* (``launcher_provider``), in the
+    shape of ``_hermes_rows``; None where that row does not count. Whoever needs such a provider's key variables
+    or its address asks here first, and asks Hermes's registry only after a None: the registry answers as the
+    profile's home reads it, with the rows of the provider plugins installed there, and the home is not what
+    decides a key's address."""
+    provider = launcher_provider(name)
+    return _catalog_rows()[provider] if provider else None
 
 
 def _shipped_rows() -> dict[str, tuple[str, str, tuple, str]]:
@@ -1157,12 +1211,16 @@ def _key_env(entry: dict, secrets: dict) -> Optional[str]:
         if entry.get(hint):
             return str(entry[hint])
     provider = str(entry.get("provider") or "")
-    try:
-        from hermes_cli.auth import PROVIDER_REGISTRY
-    except ImportError:
-        return None
-    config = PROVIDER_REGISTRY.get(provider)
-    for env in getattr(config, "api_key_env_vars", ()) or ():
+    own = launcher_row(provider)
+    if own is not None:
+        envs = own[2]
+    else:
+        try:
+            from hermes_cli.auth import PROVIDER_REGISTRY
+        except ImportError:
+            return None
+        envs = getattr(PROVIDER_REGISTRY.get(provider), "api_key_env_vars", ()) or ()
+    for env in envs:
         if secrets.get(env):
             return env
     return None

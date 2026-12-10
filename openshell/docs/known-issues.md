@@ -241,6 +241,16 @@ Some providers cannot work in a sandbox. The Sandbox page names each one before 
 the switch stays off while the profile's model uses one.
 The list is in [API keys and providers](credentials.md#providers-that-work-in-the-sandbox).
 
+### Gemini on Hermes 1.0 needs the `google` plugin
+
+On Hermes 1.0 the Gemini provider comes from the `google` plugin in the profile's `plugins` folder.
+The launcher hands a Gemini key in with or without that plugin, and the Sandbox page shows the
+key's row either way. Without the plugin, Hermes does not know the provider `gemini`, and a
+Gemini model does not answer.
+
+The `plugins` folder is read-only inside the sandbox, so Hermes in the sandbox cannot install the
+plugin. Install it on this computer: `hermes -p <profile> plugins install google`.
+
 ### A fallback or auxiliary model on this computer (Linux)
 
 In a Linux sandbox only the profile's main model is pointed at this computer.

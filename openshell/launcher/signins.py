@@ -615,6 +615,13 @@ def _routes(core) -> dict[str, list[str]]:
 
 def _other(core, provider: str) -> dict:
     """A provider this module does not carry: a key (the key discovery decides) or one the sandbox cannot use."""
+    from .openshell_driver import launcher_row
+
+    stated = launcher_row(provider)
+    if stated is not None:
+        # A provider the launcher states the row of takes a key. The Hermes of the folder asked here holds none
+        # of the profile's plugins, so it is not asked about a provider that a plugin registers.
+        return {"provider": provider, "label": stated[0], "kind": "key", "shared": False, "state": KEY, "reason": "key"}
     row = core.auth._registry_lookup(provider)
     label = str(getattr(row, "name", "") or provider)
     kind = str(getattr(row, "auth_type", "") or "")
@@ -648,9 +655,17 @@ def report(home, approved=()) -> list[dict]:
     ``key`` for a provider that uses a key, which the key discovery decides (no sentence)."""
     home = Path(home)
     with bound(home) as core:
+        from .openshell_driver import launcher_provider
+
         used: dict[str, list[str]] = {}
         rows: list[dict] = []
         for name, where in _routes(core).items():
+            stated = launcher_provider(name)
+            if stated is not None:
+                # The launcher states this provider's row and hands its key in. Hermes knows the provider from
+                # a plugin in the profile, and the folder asked here holds no plugin.
+                used.setdefault(stated, []).extend(where)
+                continue
             try:
                 provider = core.auth.resolve_provider(name)
             except Exception as exc:
