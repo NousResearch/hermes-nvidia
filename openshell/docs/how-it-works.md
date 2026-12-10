@@ -104,6 +104,9 @@ Its files are in `openshell/runtime/gateway/` in the Hermes data folder.
   answer to the card, so the card resolves in the same turn.
 - On Windows, a terminal backend runs the terminal and file tools on busybox-w32, and
   `127.0.0.1`, `localhost` and `::1` are listed in `NO_PROXY`.
+- Chats run in the sandboxed backend. Hermes 1.0 hands the chats of a standalone backend to a
+  gateway, and the sandbox holds none, so the launcher sets `dashboard.sessions: legacy` through
+  Hermes's managed scope.
 
 What differs for programs that run inside is in
 [Programs inside the sandbox](inside-the-sandbox.md).

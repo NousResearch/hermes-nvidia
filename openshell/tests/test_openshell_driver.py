@@ -608,3 +608,37 @@ def test_the_sandbox_gets_the_card_hook_channel_and_the_managed_scope(tmp_path, 
             await sup.stop()
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("profile_says", ["nothing", "gateway"])
+def test_chats_of_the_sandboxed_backend_run_in_its_own_process(tmp_path, monkeypatch, profile_says):
+    """Hermes 1.0 hands every chat socket of a standalone backend to a gateway unless ``dashboard.sessions`` says
+    ``legacy``. The sandbox holds no gateway and cannot reach the one on this computer, so the socket would be
+    closed before a chat starts. Hermes's own reader is asked, in a process that has the sandbox's home and
+    managed scope: it answers ``legacy`` whatever the profile's config says. A Hermes without that reader runs
+    every chat in the backend."""
+    import os
+    import subprocess
+    import sys
+
+    pytest.importorskip("hermes_cli.web_server_session_relay")
+    sup, api, rec, layout = _supervisor(tmp_path, monkeypatch)
+    if profile_says == "gateway":
+        with open(layout.home / "config.yaml", "a", encoding="utf-8") as config:
+            config.write("\ndashboard:\n  sessions: gateway\n")
+    script = "from hermes_cli.web_server_session_relay import sessions_mode; print('MODE=' + sessions_mode())"
+
+    async def scenario():
+        await sup.start()
+        try:
+            (_, _, spec), = [c for c in api.calls if c[0] == "create"]
+            env = {k: v for k, v in os.environ.items() if "HERMES" not in k.upper() and not k.startswith("PYTEST_")}
+            env.update(HERMES_HOME=str(layout.home), HERMES_MANAGED_DIR=spec["environment"]["HERMES_MANAGED_DIR"])
+            return subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=120,
+                                  env=env)
+        finally:
+            await sup.stop()
+
+    asked = asyncio.run(scenario())
+    answers = [line for line in asked.stdout.splitlines() if line.startswith("MODE=")]
+    assert answers == ["MODE=legacy"], asked.stderr[-800:]
