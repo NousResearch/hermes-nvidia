@@ -96,5 +96,6 @@ The plugin needs Hermes core and desktop support for a profile that runs elsewhe
 | The `access` and `network` kinds on approval cards | The desktop app |
 | On Linux: `security.fake_ip_ranges` and `terminal.env_passthrough` read from the managed scope | Hermes core. See [Programs inside the sandbox](inside-the-sandbox.md#linux-web-tools-and-execute_code). |
 | On Windows: `HERMES_INSTALL_STATE_DIR`, which names the folder Hermes in the sandbox keeps its install state in | Hermes core |
+| From Hermes 1.0: `dashboard.sessions: legacy` read from the managed scope, which keeps chats in the backend | Hermes core |
 
 Hermes v0.23.6 and newer have them. See [Install Hermes](install.md#install-hermes).

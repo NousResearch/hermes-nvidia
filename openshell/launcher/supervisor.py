@@ -252,7 +252,10 @@ class Supervisor:
         # Managed scope, on every driver: the hook timeout is raised so the card hook's wait fits under it (a
         # callback that outlives core's default 30 s is abandoned and suppressed, and the agent never learns the
         # answer); the busybox pin below; the driver may add the model's sandbox-side URL (host loopback).
-        pins: dict = {"plugins": {"hook_callback_timeout": self._hook_timeout(HOOK_TIMEOUT_PIN)}}
+        pins: dict = {"plugins": {"hook_callback_timeout": self._hook_timeout(HOOK_TIMEOUT_PIN)},
+                      # Hermes 1.0 hands each chat socket of a standalone backend to a gateway. The sandbox holds
+                      # no gateway and cannot reach the one on this computer, so chats run in this backend.
+                      "dashboard": {"sessions": "legacy"}}
         if busybox is not None:
             # Git Bash cannot start in the container; the plugin's busybox backend is the shell there.
             from ..busybox_env import BACKEND_NAME, BUSYBOX_ENV
