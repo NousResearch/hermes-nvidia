@@ -50,6 +50,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -658,6 +659,11 @@ LOCAL_SERVER_NAMES = ("llamacpp", "llama.cpp", "llama-cpp")
 LOCAL_SERVER_KEY_ENV = "HERMES_LOCAL_MODEL_KEY"
 LOCAL_SERVER_LABEL = "Local models"
 LOCAL_PICKER_LABEL = "Local models in the model picker"
+# The ids of the local models the picker lists come from the file names of the model store, which a sandbox
+# session can add to. The launcher keeps an id of at most ``MAX_LISTED_ID`` characters (``_listable``), and
+# ``MAX_LISTED_MODELS`` ids.
+MAX_LISTED_MODELS = 500
+MAX_LISTED_ID = 200
 # While a sandbox runs, the supervisor looks at the server this often (seconds). A server that stopped is taken
 # out of the managed scope, so a chat reads Hermes's own sentence for a server that is off instead of a
 # connection error; a server that is back at the address and with the key the sandbox started with is put in
@@ -695,14 +701,15 @@ def local_server() -> Optional[dict]:
     return {"url": url, "key": found[1] if isinstance(found[1], str) else ""}
 
 
-def picker_offers_local_models(config) -> bool:
-    """Whether Hermes's model picker offers the profile of *config* (a config.yaml document) the models of
-    Hermes's own model server. Asked of the function every picker of Hermes adds its row of local models with,
-    over the profile's own settings: the row is there when the model store of the Hermes data folder holds a
-    model and ``model_catalog.excluded_providers`` does not name the provider. That function lists the store's
-    folder and reads the record of the server's state; it opens no model file, sends nothing and starts nothing.
-    False for a Hermes without it, and for a row under another name than the first of ``LOCAL_SERVER_NAMES``:
-    a model chosen there would name a provider the launcher hands no server in for."""
+def picker_local_models(config) -> Optional[list]:
+    """The ids of the local models that Hermes's model picker lists for the profile of *config* (a config.yaml
+    document), None when it lists none. Asked of the function every picker of Hermes adds its row of local
+    models with, over the profile's own settings: the row is there when the model store of the Hermes data
+    folder holds a model and ``model_catalog.excluded_providers`` does not name the provider. That function
+    lists the store's folder and reads the record of the server's state; it opens no model file, sends nothing
+    and starts nothing. None for a Hermes without it, and for a row under another name than the first of
+    ``LOCAL_SERVER_NAMES``: a model chosen there would name a provider the launcher hands no server in for.
+    Of the row's ids, the first ``MAX_LISTED_MODELS`` that ``_listable`` keeps are returned."""
     config = config if isinstance(config, dict) else {}
     model = config.get("model") if isinstance(config.get("model"), dict) else {}
     catalog = config.get("model_catalog") if isinstance(config.get("model_catalog"), dict) else {}
@@ -716,8 +723,25 @@ def picker_offers_local_models(config) -> bool:
             excluded_providers=excluded if isinstance(excluded, list) else [])
         row = inject_local_runtime_row([], context)[1]
     except Exception:  # a Hermes without this picker rule, or a store it cannot list: no local models
-        return False
-    return isinstance(row, dict) and row.get("slug") == LOCAL_SERVER_NAMES[0]
+        return None
+    if not isinstance(row, dict) or row.get("slug") != LOCAL_SERVER_NAMES[0]:
+        return None
+    listed = []
+    for found in row.get("models") if isinstance(row.get("models"), list) else ():
+        if _listable(found):
+            listed.append(found)
+            if len(listed) == MAX_LISTED_MODELS:
+                break
+    return listed
+
+
+def _listable(model) -> bool:
+    """Whether *model* is an id the launcher writes into a sandbox's settings: text of 1 to ``MAX_LISTED_ID``
+    characters with no control character and no lone surrogate. A file name that is no UTF-8 text gives a
+    surrogate, and the managed scope is written as UTF-8. The length is looked at first, so no more than
+    ``MAX_LISTED_ID`` characters of a text are read."""
+    return (isinstance(model, str) and 0 < len(model) <= MAX_LISTED_ID
+            and not any(unicodedata.category(char) in ("Cc", "Cs") for char in model))
 
 
 def picker_only(labels) -> bool:
@@ -790,8 +814,11 @@ def local_server_override(pin: Optional[dict], server: Optional[dict]) -> dict:
     """The managed-scope entries that give Hermes inside the sandbox the address of Hermes's own model server:
     one ``providers`` entry per name the pinned entries use for it (``local_server_names``), with the address as
     the sandbox reaches it and, for a server with a key, the variable that holds the key's placeholder. Hermes
-    resolves such a name through its entry before it looks for the server's state. {} when no pinned entry
-    names the server or none runs."""
+    resolves such a name through its entry before it looks for the server's state. Where the picker's name is
+    among them, each entry declares the ids of the local models the picker listed at switch-on (the pin's
+    ``listed``), so the picker inside lists them without a request to the server. The entries declare no
+    name: Hermes resolves a declared name as a provider name too. {} when no pinned entry names the server or
+    none runs."""
     names = local_server_names(pin)[0] if server else []
     target = _endpoint(server["url"]) if names else None
     if target is None:
@@ -800,6 +827,9 @@ def local_server_override(pin: Optional[dict], server: Optional[dict]) -> dict:
     block = {"base_url": urllib.parse.urlunsplit(parts._replace(netloc=f"{target[0]}:{target[1]}"))}
     if server["key"]:
         block["key_env"] = LOCAL_SERVER_KEY_ENV
+    listed = pin.get("listed") if LOCAL_SERVER_NAMES[0] in names else None
+    if isinstance(listed, list) and listed:
+        return {"providers": {name: {**block, "models": list(listed)} for name in names}}
     return {"providers": {name: dict(block) for name in names}}
 
 
