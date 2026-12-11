@@ -191,7 +191,7 @@ def installed(root: Path) -> Optional[dict]:
         ident = json.loads((base / str(current) / IDENTITY_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError, TypeError, AttributeError):
         return None
-    return ident if ident.get("id") == current else None
+    return ident if isinstance(ident, dict) and ident.get("id") == current else None
 
 
 def identity_dir(root: Path, ident: dict) -> Path:
