@@ -304,6 +304,17 @@ store all profiles share, also while the sandbox is on: when the Local Models pa
 the local model server starts. A file the sandbox wrote there moves too. The review has no row
 for it, and Revert leaves it. After a session, delete any listed model that you did not add.
 
+A model file in the store makes Hermes's model picker list local models. The next switch-on of a
+profile then hands the local model server in, unless the profile's
+`model_catalog.excluded_providers` names `llamacpp`.
+
+### Local models that the model picker lists only after the switch-on
+
+The launcher reads what Hermes's model picker lists when you turn the sandbox on. For a profile
+whose own models are on other providers, local models the picker lists only later have no route to
+the local model server while the sandbox is on. A chat with one says that the server is off.
+Turn the sandbox off and on.
+
 ### The sandbox reaches every route of the local model server
 
 The sandbox's placeholder for the local model server's key is good for every request to that

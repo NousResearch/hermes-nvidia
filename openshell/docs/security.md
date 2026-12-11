@@ -8,7 +8,7 @@ before it runs OpenShell, and what leaves the computer.
 | Area | What the sandbox gets |
 |---|---|
 | Files | The profile's own folder (read and write), the installed Hermes runtime (read only), its own scratch folders, and the folders you add |
-| Network | Nothing by default. Only the destinations you allowed, and the addresses the profile's model uses. |
+| Network | Nothing by default. Only the destinations you allowed, the addresses the profile's model uses, and the local model server where the model picker lists local models. |
 | Keys and sign-in tokens | None. The sandbox holds placeholders. OpenShell's proxy puts the real value into a request to the key's own address. |
 | Credential files | Hidden, whether or not they exist yet |
 | The launcher's own state | Not given to any sandbox: the token, the saved settings, the copies of keys, the logs |
