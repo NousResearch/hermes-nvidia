@@ -20,8 +20,8 @@ for this profile on this computer.
   Hermes process runs the server, that restart starts a second server beside the first, and the address every
   profile uses then names a server that ends with this sandbox.
 * ``activate`` and ``quickstart`` choose the profile's model and are refused with one sentence (409): Hermes
-  writes that choice from a job of its own, after the request was answered, and a sandbox that started with
-  another provider's model has no route to the server.
+  writes that choice from a job of its own, after the request was answered, and a sandbox that was switched on
+  while Hermes's model picker offered the profile no local model has no route to the server.
 * Nothing under ``/api/local-models`` is forwarded into the sandbox: a path that is none of the page's routes
   answers 404 here.
 

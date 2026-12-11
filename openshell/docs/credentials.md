@@ -23,8 +23,8 @@ How the files are hidden on each system is in
 
 A key gets a placeholder when the profile has an address for it:
 
-- the model, the fallback models, an auxiliary model with a provider of its own, and the saved
-  endpoints, as they were at switch-on;
+- the model, the fallback models, an auxiliary model with a provider of its own, the saved
+  endpoints, and the local models in the model picker, as they were at switch-on;
 - every key of a provider on Hermes's built-in provider list, at that provider's own address;
 - a Gemini key, `GOOGLE_API_KEY` or `GEMINI_API_KEY`, at Google's own address
   `generativelanguage.googleapis.com`.
@@ -79,6 +79,15 @@ A model chosen on Hermes's Local Models page runs on Hermes's own model server o
 - The server's key stays on this computer. The sandbox gets a placeholder that is valid at the
   server's address only.
 
+The launcher hands the server in when one of these holds at switch-on:
+
+- The profile's model, a fallback model or an auxiliary model is a local model.
+- Hermes's model picker lists local models for the profile: a model is in the model store, and
+  `model_catalog.excluded_providers` does not name `llamacpp`.
+
+What the picker lists is read at switch-on. A model added to the store while the sandbox is on
+counts from the next switch-on.
+
 While the sandbox is on, Hermes's Local Models page still shows this computer: the installed engine,
 the downloaded models, the server and what it has loaded.
 
@@ -106,6 +115,7 @@ Past that, the row asks you to turn the sandbox off and on.
 
 The Sandbox page's "Providers" section has a "Local models" row that says which of these holds.
 While the server does not answer in the sandbox, the row is marked "Not running".
+Where local models are only in the model picker, the row has no "Model" or "Fallback" mark.
 
 ## Read the Providers section
 

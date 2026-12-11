@@ -650,9 +650,14 @@ def loopback_model_override(request: LaunchRequest, server: Optional[dict] = Non
 # None of it is kept in this module: code that runs for a long time can meet a second copy of a module (a plugin
 # loader takes a plugin's modules out of ``sys.modules`` before it loads the plugin again), and a value kept in a
 # module would then be written in one copy and read in the other.
+# Hermes's model picker lists the server's models for a profile whose model is another provider's, and a model
+# chosen there names the server in the same way. For such a profile the switch pins one more model entry
+# (``pins.switch_on_entries``, labelled ``LOCAL_PICKER_LABEL``): it names the server under the picker's name, the
+# first of ``LOCAL_SERVER_NAMES``, and everything here reads it as it reads a model route that names the server.
 LOCAL_SERVER_NAMES = ("llamacpp", "llama.cpp", "llama-cpp")
 LOCAL_SERVER_KEY_ENV = "HERMES_LOCAL_MODEL_KEY"
 LOCAL_SERVER_LABEL = "Local models"
+LOCAL_PICKER_LABEL = "Local models in the model picker"
 # While a sandbox runs, the supervisor looks at the server this often (seconds). A server that stopped is taken
 # out of the managed scope, so a chat reads Hermes's own sentence for a server that is off instead of a
 # connection error; a server that is back at the address and with the key the sandbox started with is put in
@@ -688,6 +693,38 @@ def local_server() -> Optional[dict]:
     if target is None or target[0] == target[2]:
         return None
     return {"url": url, "key": found[1] if isinstance(found[1], str) else ""}
+
+
+def picker_offers_local_models(config) -> bool:
+    """Whether Hermes's model picker offers the profile of *config* (a config.yaml document) the models of
+    Hermes's own model server. Asked of the function every picker of Hermes adds its row of local models with,
+    over the profile's own settings: the row is there when the model store of the Hermes data folder holds a
+    model and ``model_catalog.excluded_providers`` does not name the provider. That function lists the store's
+    folder and reads the record of the server's state; it opens no model file, sends nothing and starts nothing.
+    False for a Hermes without it, and for a row under another name than the first of ``LOCAL_SERVER_NAMES``:
+    a model chosen there would name a provider the launcher hands no server in for."""
+    config = config if isinstance(config, dict) else {}
+    model = config.get("model") if isinstance(config.get("model"), dict) else {}
+    catalog = config.get("model_catalog") if isinstance(config.get("model_catalog"), dict) else {}
+    excluded = catalog.get("excluded_providers")
+    try:
+        from hermes_cli.inventory import ConfigContext, inject_local_runtime_row
+
+        context = ConfigContext(
+            current_provider=str(model.get("provider") or ""), current_model=str(model.get("default") or ""),
+            current_base_url=str(model.get("base_url") or ""), user_providers={}, custom_providers=[],
+            excluded_providers=excluded if isinstance(excluded, list) else [])
+        row = inject_local_runtime_row([], context)[1]
+    except Exception:  # a Hermes without this picker rule, or a store it cannot list: no local models
+        return False
+    return isinstance(row, dict) and row.get("slug") == LOCAL_SERVER_NAMES[0]
+
+
+def picker_only(labels) -> bool:
+    """Whether the entries with *labels* (the labels of ``local_server_names``) are the picker's entry alone:
+    Hermes's own model server is then an option of the profile, and no model route of it needs the server."""
+    labels = list(labels or ())
+    return bool(labels) and all(label == LOCAL_PICKER_LABEL for label in labels)
 
 
 def _local_server_name(entry) -> Optional[str]:
@@ -943,7 +980,7 @@ def discover_routes(home: Optional[Path], secrets: dict, pin: Optional[dict] = N
     adds a pair by itself. A (key, address) pair is bound only when
 
     (a) it is in the pin: the model, the fallback models, the auxiliary models and the saved endpoints the user
-        had set up at switch-on; or
+        had set up at switch-on, and the entry of the local models Hermes's model picker offered then; or
     (b) the key is one of its own provider's keys and the address that provider's registered one. This holds for
         every such key in *secrets*, whether a model uses it or not, so another model of a provider the user has
         a key for works when it is chosen inside; or
@@ -961,7 +998,8 @@ def discover_routes(home: Optional[Path], secrets: dict, pin: Optional[dict] = N
     A pinned entry that names Hermes's own model server has no address of its own: it is read with the address
     of *server* (the server as it runs now when the caller names none; ``pinned_local_server``), and the
     server's key is bound to that address like a key of the profile. Its value is in ``own``, never in
-    *secrets*."""
+    *secrets*. Where only the entry of the picker's local models names the server (``picker_only``), the
+    routes of that key are the last ones."""
     from .settings_view import _model_entries, _provider_default_url
 
     pin, local = pinned_local_server(pin or {}, server)
@@ -1034,6 +1072,11 @@ def discover_routes(home: Optional[Path], secrets: dict, pin: Optional[dict] = N
                 not any(c["env"] == env and c["host"] == named and c["port"] == port for c in found.changed):
             found.changed.append({"label": label, "host": named, "port": port, "env": env})
     found.routes = list(bound.values())
+    if local is not None and picker_only(local["labels"]):
+        # Hermes's own model server is an option of this profile: its key stands behind every key a model
+        # route or a provider of the profile uses, so where a sandbox takes no more providers
+        # (``MAX_SANDBOX_PROVIDERS``) it is the one left out.
+        found.routes.sort(key=lambda route: route["env"] == LOCAL_SERVER_KEY_ENV)
     used = {r["env"] for r in found.routes}
     found.withheld = sorted(k for k in secrets if k not in used)
     return found

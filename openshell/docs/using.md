@@ -59,7 +59,7 @@ All commands and flags are in the [command reference](cli.md).
 | | Reachable without asking | Reachable after you allow it |
 |---|---|---|
 | Folders | The profile's own folder (read and write), the installed Hermes runtime (read only), the sandbox's own scratch folders | Folders you add, each read only or read and write |
-| Websites | The addresses the profile's model uses | Destinations you add, and what you allow from a card |
+| Websites | The addresses the profile's model uses, and the local model server where the model picker lists local models | Destinations you add, and what you allow from a card |
 | Credentials | None. Keys reach the sandbox as placeholders. | See [API keys and providers](credentials.md) |
 
 Internet access is blocked: OpenShell has no rule for the whole internet.

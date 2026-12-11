@@ -98,25 +98,32 @@ def model_endpoints(layout: ProfileLayout, network: dict, capabilities: dict, re
     ``local_server_state``; the caller holds the launcher and hands it in, it is never looked up here): the row
     is allowed only while that sandbox reaches the server, and a server that stopped keeps its row, blocked, at
     the address the sandbox started with. With no server and no such address there is no row (the Providers
-    section says why)."""
+    section says why).
+
+    The local models of Hermes's model picker are in no config. They have a row of the same kind where the
+    switch pins an entry for them (``pins.switch_on_entries``): before the switch as it would pin it now,
+    while *sandboxed* as the pin holds it."""
+    from itertools import chain
+
+    from . import pins
+    from .openshell_driver import LOCAL_PICKER_LABEL, local_server_names
     from .openshell_driver import local_server as server_now
-    from .openshell_driver import local_server_names
 
     held = local_server if isinstance(local_server, dict) and sandboxed else {}
     out = []
     pinned = _pinned_local_ports(layout) if sandboxed else None
     config = _read_config(layout)
+    listed = pins.route_pin(layout)["models"] if sandboxed else pins.switch_on_entries(config)
+    option = [entry for entry in listed if entry.get("label") == LOCAL_PICKER_LABEL][:1]
     names = server = None
-    for label, entry in _model_entries(config):
+    for label, entry in chain(_model_entries(config), ((LOCAL_PICKER_LABEL, entry) for entry in option)):
         if len(out) >= MAX_MODEL_ROWS:
             break
         url = str(entry.get("base_url") or "").strip() or _provider_default_url(str(entry.get("provider") or ""))
         local = False
         if not url:
-            if names is None:  # asked once, and only for a config with an entry that has no address
-                from . import pins
-
-                names = local_server_names({"models": pins.model_entries(config)})[0]
+            if names is None:  # asked once, and only where an entry has no address
+                names = local_server_names({"models": [*pins.model_entries(config), *option]})[0]
                 server = server_now() if names else None
             provider = entry.get("provider")
             if not isinstance(provider, str) or provider.strip().lower() not in names:
@@ -444,6 +451,15 @@ _SENTENCES = {
                         "sandbox off and on."),
     "local_restart_limit": ("The local model server started after the sandbox. Turn the sandbox off and on to use "
                             "it."),
+    # The same states where local models are an option of the model picker and no model route names the server.
+    "local_off_option": ("The local model server isn't running. A local model from the model picker answers in the "
+                         "sandbox once the server runs."),
+    "local_stopped_option": ("The local model server isn't running. A local model from the model picker answers "
+                             "again once it is started."),
+    "local_off_at_start_option": ("The local model server isn't running. When it starts, the sandbox restarts to use "
+                                  "it."),
+    "local_off_limit_option": ("The local model server wasn't running when the sandbox started. To use a local "
+                               "model, start it, then turn the sandbox off and on."),
 }
 # What differs while the sandbox is on: signing in, and moving a key, need the sandbox off.
 _SENTENCES_ON = {
@@ -798,7 +814,7 @@ def _key_rows(layout: ProfileLayout, config: dict) -> tuple[list[dict], set]:
     from .openshell_driver import discover_routes
 
     secrets = pins.secrets(layout)
-    found = discover_routes(layout.home, secrets, {"models": pins.model_entries(config), "allowed": [],
+    found = discover_routes(layout.home, secrets, {"models": pins.switch_on_entries(config), "allowed": [],
                                                    "tools": sorted(saved_tools(layout))})
     rows, routed = key_rows_of(found.routes, secrets, on_approval=found.on_approval)
     if found.local is not None and found.local["server"] is None:
@@ -813,11 +829,14 @@ _LOCAL_WHILE_ON = {"stopped": "local_stopped", "off": "local_off_at_start", "res
 def local_server_row(labels, reason: str) -> dict:
     """The row of Hermes's own model server (the Local Models option) while it does not answer in the sandbox:
     *labels* are the model routes that name it and *reason* the sentence's (``local_off`` before the switch;
-    while the sandbox is on, the one of the server's state there, ``local_server_reason``)."""
-    from .openshell_driver import LOCAL_SERVER_LABEL
+    while the sandbox is on, the one of the server's state there, ``local_server_reason``). Where only the
+    entry of the picker's local models names the server, the row has the sentence of an option
+    (``<reason>_option``) where the reason has one: no model route of the profile needs the server."""
+    from .openshell_driver import LOCAL_SERVER_LABEL, picker_only
 
     used = [use for use in (_route_use(label) for label in labels or ()) if use]
-    return _row("local_server", LOCAL_SERVER_LABEL, "key", NOT_RUNNING, _sentence(reason), main="model" in used,
+    said = (_sentence(reason + "_option") if picker_only(labels) else "") or _sentence(reason)
+    return _row("local_server", LOCAL_SERVER_LABEL, "key", NOT_RUNNING, said, main="model" in used,
                 fallback="fallback" in used)
 
 

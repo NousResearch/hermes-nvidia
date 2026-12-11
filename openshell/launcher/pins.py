@@ -7,7 +7,8 @@ there while the sandbox is on. When the sandbox is switched on, on the host, thr
 * the env files (``.env``, ``.op.env``) with their hashes,
 * the sign-in files (``auth.json``, ``.anthropic_oauth.json``) with their hashes,
 * the ``secrets:`` block of ``config.yaml`` (the user's own secret sources),
-* the model entries (which key goes to which endpoint).
+* the model entries (which key goes to which endpoint), and with them one entry for the local models that
+  Hermes's model picker offers the profile at that moment (``switch_on_entries``).
 
 A restart never takes a pin: by then the sandbox has had the home. After ``take`` the only writers are
 ``allow`` (the user allowed a changed endpoint) and ``update_env`` / ``update_stores`` / ``add_models`` (a key
@@ -134,7 +135,7 @@ def take(layout) -> dict:
            "files": {name: _copy_in(layout.home / name, folder / name) for name in ENV_FILES},
            "stores": stores, "origin": dict(stores), "standin": [],
            "secrets": block if isinstance(block, dict) else {},
-           "models": model_entries(config), "allowed": []}
+           "models": switch_on_entries(config), "allowed": []}
     _save(layout, doc)
     _copy_config(layout, folder)
     return doc
@@ -617,6 +618,27 @@ def model_entries(config: dict) -> list[dict]:
         row["model"] = str(entry.get("model") or entry.get("default") or "")
         out.append(row)
     return out
+
+
+def switch_on_entries(config: dict) -> list[dict]:
+    """The model entries a switch-on pins for a config.yaml document: ``model_entries``, and after them one
+    entry for the local models Hermes's model picker offers the profile
+    (``openshell_driver.picker_offers_local_models``). That entry names Hermes's own model server under the
+    picker's name and has no address, so the drivers hand the server in for it as for a model route that names
+    the server. It is added only where it adds that name: a profile whose entries name the server under it, or
+    that saved an endpoint under it, keeps its own entries alone, and Hermes is not asked.
+
+    The page reads this for a profile that is off, with the config as it is, and ``take`` stores it. While the
+    sandbox is on nothing reads it: the pin holds the entries of the switch-on, and neither a config.yaml nor
+    a model file written since adds one."""
+    from .openshell_driver import LOCAL_PICKER_LABEL, LOCAL_SERVER_NAMES, local_server_names
+    from .openshell_driver import picker_offers_local_models
+
+    entries = model_entries(config)
+    option = {"label": LOCAL_PICKER_LABEL, "provider": LOCAL_SERVER_NAMES[0], "base_url": "", "key_env": "",
+              "api_key_env": "", "url": "", "api_mode": "", "model": ""}
+    adds_the_name = local_server_names({"models": [*entries, option]})[0] != local_server_names({"models": entries})[0]
+    return [*entries, option] if adds_the_name and picker_offers_local_models(config) else entries
 
 
 def current_models(layout) -> list[dict]:
