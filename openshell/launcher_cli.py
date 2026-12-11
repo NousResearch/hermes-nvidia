@@ -1030,9 +1030,8 @@ def _cmd_gateway(args) -> int:
 
 
 def _cmd_runtime(args) -> int:
-    import shutil
-
     from .launcher import gateway_service
+    from .launcher.compat import linux_engine_cli
     from .launcher import openshell_install as inst
     from .launcher.driver import DriverUnavailable
 
@@ -1050,7 +1049,7 @@ def _cmd_runtime(args) -> int:
                       "dir": str(inst.runtime_dir(root)), **_windows_programs(root)}
         elif args.action == "install":
             ident = inst.ensure_installed(root, build_dir=Path(args.build_dir) if args.build_dir else None,
-                                          container_cli=shutil.which("docker") or shutil.which("podman"))
+                                          container_cli=linux_engine_cli())
             result = {"installed": ident, "dir": str(inst.identity_dir(root, ident)),
                       **_windows_programs(root, install=True)}
         else:

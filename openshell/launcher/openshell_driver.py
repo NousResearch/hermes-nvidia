@@ -99,6 +99,12 @@ _FREE_TEXT_KEYS = ("reason", "message", "error")  # their values contain spaces 
 
 # -- configuration ------------------------------------------------------------------------------
 
+def _engine_cli() -> Optional[str]:
+    from .compat import linux_engine_cli
+
+    return linux_engine_cli()
+
+
 @dataclass
 class OpenShellConfig:
     gateway: str
@@ -112,7 +118,7 @@ class OpenShellConfig:
     ocsf_json: bool = True
     # The container engine CLI the gateway's driver runs on (docker or podman): reads the supervisor's
     # stderr for the OCSF JSON archive. None: no archive (the gateway's log tail still works).
-    container_cli: Optional[str] = field(default_factory=lambda: shutil.which("docker") or shutil.which("podman"))
+    container_cli: Optional[str] = field(default_factory=lambda: _engine_cli())
     run_as: tuple = field(default_factory=lambda: (str(os.getuid()), str(os.getgid())) if hasattr(os, "getuid")
                           else ("10000", "10000"))
     # The plugin-managed gateway of this Hermes root (gateway_service.py), used when the spec names no
@@ -120,6 +126,7 @@ class OpenShellConfig:
     managed_root: Optional[Path] = None
     managed_image: bool = False  # the locally built base image (base_image.py) instead of a spec image
     sdk_path: Optional[Path] = None  # the managed OpenShell SDK (Linux), appended to sys.path
+    driver_kind: str = "docker"  # the gateway's compute driver: the key of the template's driver_config
 
     @property
     def gateway_dir(self) -> Path:
@@ -177,6 +184,8 @@ def ensure_managed(cfg: OpenShellConfig, **kwargs) -> Optional[dict]:
     info = ensure_gateway(cfg.managed_root, container_cli=cfg.container_cli, base_image=cfg.managed_image, **kwargs)
     cfg.gateway, cfg.config_home, cfg.cli, cfg.sdk_path = info["gateway"], Path(info["config_home"]), \
         Path(info["cli"]), info.get("sdk_path")
+    if info.get("kind") in ("docker", "podman"):
+        cfg.driver_kind = info["kind"]
     if cfg.managed_image and info.get("image"):
         cfg.image = info["image"]
     return info
@@ -2845,7 +2854,7 @@ class OpenShellDriver(CredentialSinkMixin, SandboxDriver):
             env["TERMINAL_CWD"] = str(rw_folders[0])
         spec = {
             "environment": env,
-            "template": {"image": self.cfg.image, "driver_config": {"docker": {"mounts": self._plan.mounts}}},
+            "template": {"image": self.cfg.image, "driver_config": {self.cfg.driver_kind: {"mounts": self._plan.mounts}}},
             "policy": self._launch_policy,
             "providers": [p["name"] for p in providers],
             # The start-up step first when the profile has a sign-in (``request.step``): it writes the stand-in

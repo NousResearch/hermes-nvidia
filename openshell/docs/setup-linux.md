@@ -2,7 +2,8 @@
 
 This page lists what a Linux computer needs before the sandbox can run, and the checks to run.
 
-The sandbox runs in Docker, through OpenShell's Docker driver.
+The sandbox runs in Docker, through OpenShell's Docker driver, or in rootless Podman through
+OpenShell's Podman driver when Docker is not installed.
 It needs x86_64 or aarch64 with glibc, Linux 6.2 or newer (Landlock ABI 3) and seccomp user
 notification.
 
@@ -50,6 +51,20 @@ The sandbox needs Docker Engine, usable without `sudo`.
    docker run --rm hello-world
    ```
 
+### Or use rootless Podman
+
+When the `docker` command is not on `PATH`, the plugin uses Podman instead. Podman must run
+rootless, with its user socket on:
+
+```bash
+systemctl --user enable --now podman.socket
+podman info --format '{{.Host.Security.Rootless}}'
+```
+
+The second command must print `true`. `hermes sandbox check` reports `podman-rootful`,
+`podman-socket` or `podman-unreachable` otherwise. To pick an engine when both are installed, set
+`HERMES_OPENSHELL_ENGINE=docker` or `HERMES_OPENSHELL_ENGINE=podman`.
+
 ## Check the systemd user session
 
 The sandbox and its gateway run as `systemd --user` services.
@@ -77,3 +92,6 @@ need them.
    ```
 
 2. Remove the ones listed with `docker image rm`.
+
+With Podman, run the same commands with `podman` in place of `docker`. Podman lists the base
+image as `localhost/hermes-sandbox-base`.

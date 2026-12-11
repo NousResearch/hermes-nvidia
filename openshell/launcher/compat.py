@@ -64,6 +64,31 @@ WINDOWS_LINES = {
 }
 LANDLOCK_MIN_ABI = 3  # OpenShell v0.1.5's mandatory baseline (Linux 6.2+)
 DOCKER_INSTALL_URL = "https://docs.docker.com/engine/install/"
+ENGINE_ENV = "HERMES_OPENSHELL_ENGINE"
+
+
+def linux_engine() -> Optional[str]:
+    """The container engine OpenShell's Linux driver runs on: ``docker`` when its CLI is on PATH, otherwise
+    ``podman`` (rootless, through the user's Podman socket). ``HERMES_OPENSHELL_ENGINE`` picks one of the two."""
+    want = (os.environ.get(ENGINE_ENV) or "").strip().lower()
+    if want in ("docker", "podman"):
+        return want if shutil.which(want) else None
+    if shutil.which("docker"):
+        return "docker"
+    return "podman" if shutil.which("podman") else None
+
+
+def linux_engine_cli() -> Optional[str]:
+    """The CLI of ``linux_engine()``: the plugin pulls, builds and follows logs with it."""
+    engine = linux_engine()
+    return shutil.which(engine) if engine else None
+
+
+def podman_socket() -> Optional[str]:
+    """The rootless Podman API socket of this user, when it exists."""
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or (f"/run/user/{os.getuid()}" if hasattr(os, "getuid") else "")
+    path = os.path.join(runtime, "podman", "podman.sock") if runtime else ""
+    return path if path and os.path.exists(path) else None
 
 _WU = "Settings > Windows Update"
 _UPDATE_TEXT = f"Install it in {_WU}, then check again."
@@ -340,6 +365,33 @@ def _docker_version(cli: str) -> dict:
     return {"code": done.returncode, "stdout": (done.stdout or "").strip(), "stderr": (done.stderr or "").strip()}
 
 
+def _podman_ready(facts: dict, fail) -> dict:
+    """Rootless Podman with its API socket: OpenShell's Podman driver talks to that socket."""
+    cli = shutil.which("podman")
+    facts["podman"] = cli
+    try:
+        done = subprocess.run([cli, "info", "--format", "{{.Host.Security.Rootless}} {{.Version.Version}}"],
+                              capture_output=True, text=True, encoding="utf-8", errors="replace",
+                              timeout=DOCKER_TIMEOUT, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return fail("podman-unreachable", "Podman isn't answering.", {"text": "Start Podman, then check again."},
+                    f"podman info: {exc}")
+    words = (done.stdout or "").split()
+    if done.returncode != 0 or len(words) != 2:
+        return fail("podman-unreachable", "Podman isn't answering.", {"text": "Start Podman, then check again."},
+                    f"podman info exit {done.returncode}: {(done.stderr or '')[-300:]}")
+    facts["podman_server"] = words[1]
+    if words[0] != "true":
+        return fail("podman-rootful", "Podman runs as root here.",
+                    {"text": "Use rootless Podman for this user, then check again."}, "Host.Security.Rootless false")
+    sock = podman_socket()
+    facts["podman_socket"] = sock
+    if sock is None:
+        return fail("podman-socket", "Podman's API socket is off.",
+                    {"text": "Run `systemctl --user enable --now podman.socket`, then check again."})
+    return _result(True, "linux", "ok", facts=facts)
+
+
 def _kernel_at_least(release: str, want: tuple[int, int]) -> Optional[bool]:
     import re
 
@@ -399,6 +451,10 @@ def check_linux() -> dict:
         return fail("seccomp", "This Linux kernel can't hand system calls to the sandbox's broker.",
                     {"text": "Use a kernel with seccomp user notification (CONFIG_SECCOMP_FILTER), then check again."},
                     f"seccomp actions_avail: {facts['seccomp_actions']}")
+    engine = linux_engine()
+    facts["engine"] = engine
+    if engine == "podman":
+        return _podman_ready(facts, fail)
     cli = shutil.which("docker")
     facts["docker"] = cli
     if cli is None:
