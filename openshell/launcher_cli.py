@@ -619,18 +619,27 @@ def _call_running(method: str, route: str, body=None):
     layout = current_profile()
     if not layout.state_path.is_file():
         return None, f"no sandbox running for profile '{layout.name}'"
-    state = json.loads(layout.state_path.read_text(encoding="utf-8"))
-    token = layout.token_path.read_text(encoding="utf-8").strip()
+    try:
+        state = json.loads(layout.state_path.read_text(encoding="utf-8"))
+        token = layout.token_path.read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):
+        return None, f"corrupt or unreadable sandbox state for profile '{layout.name}'"
+    if not isinstance(state, dict) or not state.get("port"):
+        return None, f"corrupt or unreadable sandbox state for profile '{layout.name}'"
     data = None if body is None else json.dumps(body).encode()
     headers = {"X-Hermes-Session-Token": token, **({"Content-Type": "application/json"} if data else {})}
     req = urllib.request.Request(f"http://127.0.0.1:{state['port']}/api/plugins/openshell/{route}", method=method,
                                  headers=headers, data=data)
     try:
         with urllib.request.urlopen(req, timeout=300) as resp:
-            return json.loads(resp.read() or b"null"), None
+            try:
+                return json.loads(resp.read() or b"null"), None
+            except ValueError:
+                return None, "sandbox returned invalid JSON"
     except urllib.error.HTTPError as exc:
         try:
-            detail = json.loads(exc.read() or b"{}").get("detail")
+            err_body = json.loads(exc.read() or b"{}")
+            detail = err_body.get("detail") if isinstance(err_body, dict) else None
         except ValueError:
             detail = None
         return None, f"{exc.code}: {detail or exc.reason}"
