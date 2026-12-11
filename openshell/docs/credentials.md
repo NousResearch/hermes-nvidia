@@ -86,7 +86,8 @@ The launcher hands the server in when one of these holds at switch-on:
   `model_catalog.excluded_providers` does not name `llamacpp`.
 
 What the picker lists is read at switch-on. A model added to the store while the sandbox is on
-counts from the next switch-on.
+counts from the next switch-on. The model picker in the sandbox lists the models as they were at
+switch-on, in a row named after the provider, `llamacpp`.
 
 While the sandbox is on, Hermes's Local Models page still shows this computer: the installed engine,
 the downloaded models, the server and what it has loaded.

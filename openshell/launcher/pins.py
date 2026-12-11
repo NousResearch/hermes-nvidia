@@ -8,7 +8,7 @@ there while the sandbox is on. When the sandbox is switched on, on the host, thr
 * the sign-in files (``auth.json``, ``.anthropic_oauth.json``) with their hashes,
 * the ``secrets:`` block of ``config.yaml`` (the user's own secret sources),
 * the model entries (which key goes to which endpoint), and with them one entry for the local models that
-  Hermes's model picker offers the profile at that moment (``switch_on_entries``).
+  Hermes's model picker offers the profile at that moment (``switch_on_entries``) and the ids of those models.
 
 A restart never takes a pin: by then the sandbox has had the home. After ``take`` the only writers are
 ``allow`` (the user allowed a changed endpoint) and ``update_env`` / ``update_stores`` / ``add_models`` (a key
@@ -131,11 +131,13 @@ def take(layout) -> dict:
     stores = {name: _copy_in(layout.home / name, folder / name) for name in STORE_FILES}
     # ``origin``: each sign-in file as the home had it at this moment (``stores`` follows the copy from now
     # on). ``standin``: the sign-in files whose name in the home was handed to a stand-in (``vacate``).
+    # ``listed``: the ids of the local models Hermes's model picker lists for the profile at this moment.
+    models, listed = _switch_on(config, listing=True)
     doc = {"version": VERSION, "taken_at": time.time(),
            "files": {name: _copy_in(layout.home / name, folder / name) for name in ENV_FILES},
            "stores": stores, "origin": dict(stores), "standin": [],
            "secrets": block if isinstance(block, dict) else {},
-           "models": switch_on_entries(config), "allowed": []}
+           "models": models, "listed": listed, "allowed": []}
     _save(layout, doc)
     _copy_config(layout, folder)
     return doc
@@ -623,7 +625,7 @@ def model_entries(config: dict) -> list[dict]:
 def switch_on_entries(config: dict) -> list[dict]:
     """The model entries a switch-on pins for a config.yaml document: ``model_entries``, and after them one
     entry for the local models Hermes's model picker offers the profile
-    (``openshell_driver.picker_offers_local_models``). That entry names Hermes's own model server under the
+    (``openshell_driver.picker_local_models``). That entry names Hermes's own model server under the
     picker's name and has no address, so the drivers hand the server in for it as for a model route that names
     the server. It is added only where it adds that name: a profile whose entries name the server under it, or
     that saved an endpoint under it, keeps its own entries alone, and Hermes is not asked.
@@ -631,14 +633,28 @@ def switch_on_entries(config: dict) -> list[dict]:
     The page reads this for a profile that is off, with the config as it is, and ``take`` stores it. While the
     sandbox is on nothing reads it: the pin holds the entries of the switch-on, and neither a config.yaml nor
     a model file written since adds one."""
-    from .openshell_driver import LOCAL_PICKER_LABEL, LOCAL_SERVER_NAMES, local_server_names
-    from .openshell_driver import picker_offers_local_models
+    return _switch_on(config)[0]
+
+
+def _switch_on(config: dict, listing: bool = False) -> tuple[list[dict], list]:
+    """``(entries, listed)``: the entries of ``switch_on_entries``, and the ids of the local models that
+    Hermes's model picker lists for the profile, [] where it lists none or the entries do not name Hermes's
+    own model server under the picker's name. Hermes is asked once, and only where its answer is needed: for
+    the picker's entry, and with *listing* (the switch) for the ids of a profile whose own entries name the
+    server under that name."""
+    from .openshell_driver import LOCAL_PICKER_LABEL, LOCAL_SERVER_NAMES, local_server_names, picker_local_models
 
     entries = model_entries(config)
     option = {"label": LOCAL_PICKER_LABEL, "provider": LOCAL_SERVER_NAMES[0], "base_url": "", "key_env": "",
               "api_key_env": "", "url": "", "api_mode": "", "model": ""}
-    adds_the_name = local_server_names({"models": [*entries, option]})[0] != local_server_names({"models": entries})[0]
-    return [*entries, option] if adds_the_name and picker_offers_local_models(config) else entries
+    names = local_server_names({"models": [*entries, option]})[0]
+    adds_the_name = names != local_server_names({"models": entries})[0]
+    if LOCAL_SERVER_NAMES[0] not in names or not (adds_the_name or listing):
+        return entries, []
+    listed = picker_local_models(config)
+    if listed is None:
+        return entries, []
+    return ([*entries, option] if adds_the_name else entries), listed
 
 
 def current_models(layout) -> list[dict]:
@@ -650,12 +666,15 @@ def current_models(layout) -> list[dict]:
 
 def route_pin(layout) -> dict:
     """What the drivers check a key's endpoint against: the pinned model entries and the pairs the user
-    allowed. ``present`` is False for a sandbox that was switched on without a pin."""
+    allowed. ``present`` is False for a sandbox that was switched on without a pin. ``listed``: the ids of the
+    local models the picker listed at switch-on, which the entry of Hermes's own model server declares."""
     doc = load(layout)
     if doc is None:
         return {"present": False, "models": [], "allowed": []}
+    listed = doc.get("listed") if isinstance(doc.get("listed"), list) else []
     return {"present": True, "models": [m for m in doc.get("models") or [] if isinstance(m, dict)],
-            "allowed": [a for a in doc.get("allowed") or [] if isinstance(a, dict)]}
+            "allowed": [a for a in doc.get("allowed") or [] if isinstance(a, dict)],
+            "listed": [m for m in listed if isinstance(m, str)]}
 
 
 def env_values(layout) -> Optional[dict[str, str]]:

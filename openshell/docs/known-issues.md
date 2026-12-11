@@ -312,8 +312,7 @@ profile then hands the local model server in, unless the profile's
 
 The launcher reads what Hermes's model picker lists when you turn the sandbox on. For a profile
 whose own models are on other providers, local models the picker lists only later have no route to
-the local model server while the sandbox is on. A chat with one says that the server is off.
-Turn the sandbox off and on.
+the local model server while the sandbox is on. Turn the sandbox off and on.
 
 ### The sandbox reaches every route of the local model server
 

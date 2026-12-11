@@ -43,6 +43,8 @@ PICKER = "Local models in the model picker"
 # The entry the switch pins for the picker's local models: Hermes's own model server, no address.
 PICKED = {"label": PICKER, "provider": "llamacpp", "base_url": "", "key_env": "", "api_key_env": "", "url": "",
           "api_mode": "", "model": ""}
+# The entry of the managed scope for the server where the picker lists the one model these tests stage.
+LISTED = {**T.ENTRY, "models": ["qwen3.5-0.8b"]}
 # What the "Local models" row says while the server does not answer and only the picker names it.
 OFF_BEFORE = ("The local model server isn't running. A local model from the model picker answers in the sandbox "
               "once the server runs.")
@@ -174,14 +176,15 @@ def test_the_switch_pins_one_entry_for_the_local_models_the_picker_offers(tmp_pa
         (PICKER, KEY_ENV, ALIAS, PORT, "bearer", "configured")]
     assert found.changed == [] and found.withheld == []
     assert OD.local_models(route_pin, T._opened(found.routes)) == []  # the key's provider opens the address
-    assert T._entries(route_pin) == {"providers": {"llamacpp": T.ENTRY}}
+    assert T._entries(route_pin) == {"providers": {"llamacpp": LISTED}}
     # a server without a key: the launcher's own rule for its port, as for any entry that names the server
     server.answer = (T.HOST_URL, "")
     found = OD.discover_routes(layout.home, {}, route_pin)
     assert found.routes == []
     models = OD.local_models(route_pin, T._opened(found.routes))
     assert [(m["label"], m["host"], m["port"]) for m in models] == [(PICKER, ALIAS, PORT)]
-    assert T._entries(route_pin, key="") == {"providers": {"llamacpp": {"base_url": T.INSIDE_URL}}}
+    assert T._entries(route_pin, key="") == {"providers": {"llamacpp": {"base_url": T.INSIDE_URL,
+                                                                        "models": LISTED["models"]}}}
     assert server.started == []
 
 
@@ -217,7 +220,7 @@ def test_a_profile_that_names_the_server_in_a_model_route_keeps_its_names_and_la
     assert pins.take(layout)["models"] == pins.model_entries(_doc(config))  # no entry beside the profile's own
     route_pin = pins.route_pin(layout)
     assert OD.local_server_names(route_pin) == (["llamacpp"], [label])
-    assert T._entries(route_pin) == {"providers": {"llamacpp": T.ENTRY}}
+    assert T._entries(route_pin) == {"providers": {"llamacpp": LISTED}}
 
 
 def test_a_route_under_another_name_of_the_server_keeps_its_name_beside_the_pickers(tmp_path, server, store):
@@ -229,7 +232,7 @@ def test_a_route_under_another_name_of_the_server_keeps_its_name_beside_the_pick
     assert pins.take(layout)["models"] == [*pins.model_entries(_doc(config)), PICKED]
     route_pin = pins.route_pin(layout)
     assert OD.local_server_names(route_pin) == (["llama.cpp", "llamacpp"], ["Fallback model", PICKER])
-    assert T._entries(route_pin) == {"providers": {"llama.cpp": T.ENTRY, "llamacpp": T.ENTRY}}
+    assert T._entries(route_pin) == {"providers": {"llama.cpp": LISTED, "llamacpp": LISTED}}
     found = OD.discover_routes(layout.home, {}, route_pin)
     assert [(r["label"], r["env"], r["host"], r["port"]) for r in found.routes] == [
         ("Fallback model", KEY_ENV, ALIAS, PORT)]  # one key, one address, named after the fallback
@@ -287,7 +290,7 @@ def test_a_local_model_picked_in_a_sandboxed_chat_reaches_the_server(system, tmp
         await sup.start()
         try:
             managed = T._managed(layout)
-            assert managed["providers"] == {"llamacpp": T.ENTRY} and managed["local_runtime"] == T.NO_BOOT
+            assert managed["providers"] == {"llamacpp": LISTED} and managed["local_runtime"] == T.NO_BOOT
             assert (layout.home / "config.yaml").read_bytes() == before  # the profile's config is not changed
             (row,) = sup.driver.registered_providers()
             assert (row["env"], row["endpoints"], row["placement"]) == (KEY_ENV, [f"{ALIAS}:{PORT}"], "bearer")
@@ -295,7 +298,7 @@ def test_a_local_model_picked_in_a_sandboxed_chat_reaches_the_server(system, tmp
             assert _stored(system, gateway, row["name"]) == {KEY_ENV: KEY}
             assert KEY not in (layout.state_dir / "managed" / "config.yaml").read_text("utf-8")
             assert sup.driver.policy()["model_overrides"] == {"local_runtime": T.NO_BOOT,
-                                                              "providers": {"llamacpp": T.ENTRY}}
+                                                              "providers": {"llamacpp": LISTED}}
             # Hermes inside resolves the provider its picker saves a local model under, for one chat and as the
             # profile's model, to that address, with the placeholder as its key
             for config, requested in ((OTHER, _picker_name()), (T.DESKTOP, None)):
@@ -311,7 +314,7 @@ def test_a_local_model_picked_in_a_sandboxed_chat_reaches_the_server(system, tmp
             assert _local_row(sup.status()["providers"]) == ("not_running", STOPPED, False, False)
             assert _picker_rows(await T._launcher_network_rows(sup)) == [(PICKER, URL, "blocked", None)]
             server.answer = (T.HOST_URL, KEY)  # started again, at its address and with its key
-            assert T._look(sup.driver) == "serving" and T._managed(layout)["providers"] == {"llamacpp": T.ENTRY}
+            assert T._look(sup.driver) == "serving" and T._managed(layout)["providers"] == {"llamacpp": LISTED}
             assert _local_row(sup.status()["providers"]) == ("ready", T.WORKS, False, False)
         finally:
             await sup.stop()
@@ -371,7 +374,7 @@ def test_a_server_that_starts_after_the_sandbox_gets_one_restart_by_itself(syste
             assert await T._step(sup) == "restart"
             assert _starts(system, gateway) == 2 and sup.state == "running"  # one restart, and nobody asked for it
             assert lines == [("restarting", T.RESTARTING)]  # the page's line while it restarts
-            assert T._managed(layout)["providers"] == {"llamacpp": T.ENTRY}  # the new start found the server
+            assert T._managed(layout)["providers"] == {"llamacpp": LISTED}  # the new start found the server
             assert [row["endpoints"] for row in sup.driver.registered_providers()] == [[f"{ALIAS}:{PORT}"]]
             route = T._inside(tmp_path, monkeypatch, layout, server, config=OTHER, requested=_picker_name())
             assert (route["base_url"], route["api_key"]) == (T.INSIDE_URL, T.PLACEHOLDER)
@@ -498,7 +501,7 @@ def test_an_entry_pinned_at_the_switch_stays_whatever_is_written_while_the_sandb
             (layout.home / "config.yaml").write_text(_written(system, OTHER + EXCLUDED), encoding="utf-8")
             await sup.restart()
             assert pins.route_pin(layout) == pinned
-            assert T._managed(layout)["providers"] == {"llamacpp": T.ENTRY}
+            assert T._managed(layout)["providers"] == {"llamacpp": LISTED}
             assert [row["endpoints"] for row in sup.driver.registered_providers()] == [[f"{ALIAS}:{PORT}"]]
             assert _picker_rows(await T._launcher_network_rows(sup)) == [(PICKER, URL, "allowed", "model")]
             assert _local_row(sup.status()["providers"]) == ("ready", T.WORKS, False, False)
