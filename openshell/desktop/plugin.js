@@ -94,6 +94,8 @@ const SWITCH_WAIT_S = 20
 const SWITCH_ASK_GAP_MS = 250
 const HANDOFF_POLL_MS = 1500
 const HANDOFF_WAIT_MS = 90_000
+// How often the status-bar chip reads the window's route again.
+const ROUTE_READ_MS = 250
 
 let rest = null
 // The desktop's OS door (ctx.os): opens an action's web link (Docker's install guide). It admits web
@@ -332,6 +334,46 @@ const keyFor = (profile, part) => ['openshell', profile, part]
 
 function useActiveProfile() {
   return useValue(host.state.profile) || 'default'
+}
+
+// A desktop that lacks an entry of host.state hands nothing for it, and useValue takes an atom: such a read
+// falls to one that stays empty.
+const $unnamed = atom('')
+
+/** The profile of the chat on screen (the focused chat's owner) as the desktop names it; '' when it names none. */
+function useChatProfile() {
+  const named = useValue(host.state.focusedSessionProfile || $unnamed)
+
+  return typeof named === 'string' ? named : ''
+}
+
+/** The profile the window's route names ('#/<chat>?profile=<name>'), trimmed; '' when the route names none,
+ *  cannot be read, or there is no window. A chat opened for another profile is named there, also while the
+ *  desktop's value for the chat on screen still says the active profile. */
+function routeProfile() {
+  try {
+    const route = String(window.location.hash)
+    const query = route.indexOf('?')
+
+    return query < 0 ? '' : (new URLSearchParams(route.slice(query + 1)).get('profile') || '').trim()
+  } catch {
+    // no window, or a route that cannot be read
+    return ''
+  }
+}
+
+/** The route's profile, kept between draws. The desktop hands a plugin no route, and its router moves the route
+ *  without an event a page can hear, so the route is read again on a timer while the component is mounted. */
+function useRouteProfile() {
+  const [named, setNamed] = useState(routeProfile)
+
+  useEffect(() => {
+    const timer = setInterval(() => setNamed(routeProfile()), ROUTE_READ_MS)
+
+    return () => clearInterval(timer)
+  }, [])
+
+  return named
 }
 
 // The launcher changes what the page shows by itself (a card answered in a chat, a restart, a sign-in renewed),
@@ -2996,6 +3038,8 @@ function SandboxPage() {
 
 function SandboxChip() {
   const profile = useActiveProfile()
+  const chat = useChatProfile()
+  const route = useRouteProfile()
   const status = useStatus(profile) || {}
   const queryClient = useQueryClient()
   const { data } = status
@@ -3013,7 +3057,9 @@ function SandboxChip() {
     tellExpired(profile, data)
   }, [profile, signInsKey(data)])
 
-  if (!data?.sandboxed || lost?.off) {
+  // The chip says what the active profile's sandbox does: it is left out while the desktop or the route names
+  // another profile for the chat on screen. The two effects above belong to the active profile and run either way.
+  if (!data?.sandboxed || lost?.off || (chat && chat !== profile) || (route && route !== profile)) {
     return null
   }
 

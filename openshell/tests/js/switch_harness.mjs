@@ -17,7 +17,8 @@ const sdk = names
       : name === 'host'
         ? `export const host = globalThis.__host`
         : name === 'useValue'
-          ? `export const useValue = a => (a && typeof a.get === 'function' ? a.get() : (a ?? null))`
+          ? // a scenario that hands the host's values as atoms sets its own reader (globalThis.__useValue)
+            `export const useValue = a => (globalThis.__useValue ? globalThis.__useValue(a) : a && typeof a.get === 'function' ? a.get() : (a ?? null))`
           : name === 'useQueryClient'
             ? `export const useQueryClient = () => globalThis.__queryClient`
             : name === 'useQuery' || name === 'useMutation'
@@ -28,12 +29,13 @@ const sdk = names
   .join('\n')
 writeFileSync(join(dir, 'sdk.mjs'), sdk)
 // A tiny element tree (type name, props, children) so components can be rendered by calling them; hooks are
-// inert (useState holds its initial value, useEffect never runs) unless a scenario sets globalThis.__useState
-// (the value a state starts with) or globalThis.__useEffect (it is handed each effect and its dependencies).
+// inert (useState holds its initial value, a function handed as that value is called for it; useEffect never
+// runs) unless a scenario sets globalThis.__useState (the value a state starts with), globalThis.__setState (it
+// is every state's setter) or globalThis.__useEffect (it is handed each effect and its dependencies).
 writeFileSync(
   join(dir, 'react.mjs'),
   'export const createElement = (type, props, ...children) => ({ type: typeof type === "function" ? type.name : type, props: props || {}, children })\n' +
-    'export const useState = v => [globalThis.__useState ? globalThis.__useState(v) : v, () => {}]\n' +
+    'export const useState = v => { const first = typeof v === "function" ? v() : v; return [globalThis.__useState ? globalThis.__useState(first) : first, globalThis.__setState || (() => {})] }\n' +
     'export const useEffect = (fn, deps) => { if (globalThis.__useEffect) globalThis.__useEffect(fn, deps) }\n'
 )
 writeFileSync(
@@ -51,6 +53,19 @@ let fetchAnswer = null  // a scenario's own answer for the launcher's switch/off
 globalThis.fetch = async (url, init) => {
   log.push({ fetch: url, body: JSON.parse(init.body) })
   return fetchAnswer ? fetchAnswer() : { ok: true, json: async () => ({ ok: true }) }
+}
+// A made-up setInterval and clearInterval for the whole run: a timer runs when a scenario runs it by hand, so
+// no scenario waits for one and none leaves a live timer behind.
+const timers = []  // { id, fn, every }
+let lastTimer = 0
+globalThis.setInterval = (fn, every) => {
+  lastTimer += 1
+  timers.push({ id: lastTimer, fn, every })
+  return lastTimer
+}
+globalThis.clearInterval = id => {
+  const at = timers.findIndex(timer => timer.id === id)
+  if (at >= 0) timers.splice(at, 1)
 }
 
 const { __test__: P } = await import(pathToFileURL(join(dir, 'plugin.mjs')).href)
@@ -2250,5 +2265,248 @@ try {
 } catch (error) {
   out.oneChange.notKeptError = String(error && error.stack ? error.stack : error)
 }
+
+// The status-bar chip and the chat on screen. The desktop keeps two values apart: the profile the window's backend
+// is routed to (host.state.profile; the chip shows that profile's sandbox) and the profile of the chat on screen
+// (host.state.focusedSessionProfile). Both are atoms there, and its useValue takes an atom and nothing else.
+out.chat = {}
+try {
+  const EXPIRED = 'Sign-in expired. Turn the sandbox off, sign in to Nous Portal, then turn it on.'
+  const expired = { id: 'sign_in:nous', label: 'Nous Portal', kind: 'sign_in', state: 'expired', detail: EXPIRED, main: true }
+  const atomOf = value => ({ get: () => value })
+  const atomsOnly = a => {
+    if (!a || typeof a.get !== 'function') {
+      throw new TypeError(`useValue was handed ${a === undefined ? 'undefined' : JSON.stringify(a)}: no atom`)
+    }
+    return a.get()
+  }
+  // state: the host's entries by name; an entry left out is one this desktop does not have.
+  const chipWith = async (state, query) => {
+    forget()
+    lostSetup()
+    P.forgetTold()
+    host.state = Object.fromEntries(Object.entries(state).map(([name, value]) => [name, atomOf(value)]))
+    const effects = []
+    const asked = []
+    globalThis.__useEffect = (fn, deps) => effects.push({ fn, deps })
+    globalThis.__useQuery = q => (asked.push(q.queryKey), query)
+    globalThis.__useValue = atomsOnly
+    let tree
+    try {
+      tree = P.SandboxChip()
+    } finally {
+      delete globalThis.__useEffect
+      delete globalThis.__useQuery
+      delete globalThis.__useValue
+    }
+    log.length = 0
+    for (const effect of effects) effect.fn()
+    await tick()
+    return {
+      shown: Boolean(tree),
+      tip: tipOf(tree),
+      asked,
+      effects: effects.length,
+      clears: log.filter(e => e.clear).map(e => e.profile),
+      notes: log.filter(e => e.notify).map(e => e.notify)
+    }
+  }
+  const running = { data: withSwitch(on), error: null }
+  const notOn = { data: withSwitch(off), error: null }
+  const defaultOn = { data: { ...withSwitch(on), profile: 'default' }, error: null }
+  const defaultOff = { data: { ...withSwitch(off), profile: 'default' }, error: null }
+  const ofWork = { profile: 'work', focusedSessionProfile: 'work' }
+  const ofDefault = { profile: 'work', focusedSessionProfile: 'default' }
+  out.chat = {
+    own: await chipWith(ofWork, running),
+    other: await chipWith(ofDefault, running),
+    otherOfDefault: await chipWith({ profile: 'default', focusedSessionProfile: 'work' }, defaultOn),
+    hostWithout: await chipWith({ profile: 'work' }, running),
+    empty: await chipWith({ profile: 'work', focusedSessionProfile: '' }, running),
+    defaultUnnamed: await chipWith({ profile: '', focusedSessionProfile: 'default' }, defaultOn),
+    otherOffElsewhere: await chipWith(ofDefault, { data: onGoing, error: refusedConn }),
+    otherExpired: await chipWith(ofDefault, { data: { ...withSwitch(on), providers: [expired] }, error: null }),
+    notSandboxed: {
+      own: await chipWith(ofWork, notOn),
+      other: await chipWith(ofDefault, notOn),
+      otherIsSandboxed: await chipWith({ profile: 'default', focusedSessionProfile: 'work' }, defaultOff),
+      hostWithout: await chipWith({ profile: 'work' }, notOn)
+    }
+  }
+} catch (error) {
+  out.chat.error = String(error && error.stack ? error.stack : error)
+}
+forget()
+P.forgetTold()
+
+// The status-bar chip and the window's route. The desktop's route is the window's hash, and a chat opened for
+// another profile names that profile there ('#/<chat>?profile=<name>'), also while the host's value for the chat
+// on screen still says the active profile (a chat with no message yet). The desktop hands a plugin no route, and
+// its router moves the route without an event a page can hear: the chip reads the route again on a timer.
+out.route = {}
+try {
+  const NO_WINDOW = Symbol('no window')
+  const OTHER = '#/local-0f0f0f0f?profile=default'
+  const OWN = '#/0a0b0c0d?profile=work'
+  const atomOf = value => ({ get: () => value })
+  const atomsOnly = a => {
+    if (!a || typeof a.get !== 'function') {
+      throw new TypeError(`useValue was handed ${a === undefined ? 'undefined' : JSON.stringify(a)}: no atom`)
+    }
+    return a.get()
+  }
+  // A made-up window: its route, and the two functions every window has for events.
+  const windowAt = location => ({ location, addEventListener: () => {}, removeEventListener: () => {} })
+  // The chip's one state as the desktop keeps it: held from the first draw on, and a setter that is handed
+  // another value asks for a draw (the same value asks for none).
+  let held = null
+  let drawsAsked = 0
+  const stateOf = first => (held || (held = { value: first })).value
+  const setState = next => {
+    const value = typeof next === 'function' ? next(held.value) : next
+    if (!Object.is(value, held.value)) {
+      held.value = value
+      drawsAsked += 1
+    }
+  }
+  // One draw of the chip: its tree, the effects it handed over, the status it asked for.
+  const draw = (state, query) => {
+    host.state = Object.fromEntries(Object.entries(state).map(([name, value]) => [name, atomOf(value)]))
+    const effects = []
+    const asked = []
+    globalThis.__useEffect = (fn, deps) => effects.push({ fn, deps })
+    globalThis.__useQuery = q => (asked.push(q.queryKey), query)
+    globalThis.__useValue = atomsOnly
+    globalThis.__useState = stateOf
+    globalThis.__setState = setState
+    let tree
+    try {
+      tree = P.SandboxChip()
+    } finally {
+      delete globalThis.__useEffect
+      delete globalThis.__useQuery
+      delete globalThis.__useValue
+      delete globalThis.__useState
+      delete globalThis.__setState
+    }
+    return { tree, effects, asked }
+  }
+  const start = location => {
+    forget()
+    lostSetup()
+    P.forgetTold()
+    timers.length = 0
+    held = null
+    drawsAsked = 0
+    if (location !== NO_WINDOW) globalThis.window = windowAt(location)
+  }
+  // Every timer that is set runs once; the answer is how many ran.
+  const runTimers = () => {
+    const due = [...timers]
+    for (const timer of due) timer.fn()
+    return due.length
+  }
+  const running = { data: withSwitch(on), error: null }
+  // The chip drawn once at a route, its effects run, then taken away.
+  const chipAt = async (location, state, query = running) => {
+    start(location)
+    try {
+      const drawn = draw(state, query)
+      log.length = 0
+      const cleanups = drawn.effects.map(effect => effect.fn()).filter(end => typeof end === 'function')
+      await tick()
+      for (const end of cleanups) end()
+      return {
+        shown: Boolean(drawn.tree),
+        tip: tipOf(drawn.tree),
+        asked: drawn.asked,
+        effects: drawn.effects.length,
+        left: timers.length,
+        clears: log.filter(e => e.clear).map(e => e.profile),
+        notes: log.filter(e => e.notify).map(e => e.notify)
+      }
+    } finally {
+      delete globalThis.window
+    }
+  }
+  // The chip kept in the bar while the route moves from `from` to `to`, with no event and no change of any host
+  // value: drawn; drawn again for another reason before any tick; one tick of its timer; drawn as the tick
+  // asked; a second tick with the route as it is; taken away. `from` is NO_WINDOW for a place without a window.
+  const kept = (from, to, state) => {
+    const location = { hash: from }
+    start(from === NO_WINDOW ? NO_WINDOW : location)
+    try {
+      const first = draw(state, running)
+      const cleanups = first.effects.map(effect => effect.fn()).filter(end => typeof end === 'function')
+      const every = timers.map(timer => timer.every)
+      location.hash = to
+      const idle = draw(state, running)
+      const askedBefore = drawsAsked
+      const ran = runTimers()
+      const asked = drawsAsked - askedBefore
+      const second = draw(state, running)
+      runTimers()
+      const askedAgain = drawsAsked - askedBefore - asked
+      for (const end of cleanups) end()
+      return {
+        mounted: Boolean(first.tree),
+        timers: every,
+        beforeTick: Boolean(idle.tree),
+        ran,
+        asked,
+        afterTick: Boolean(second.tree),
+        askedAgain,
+        left: timers.length
+      }
+    } finally {
+      delete globalThis.window
+    }
+  }
+  const at = hash => ({ hash })
+  const throwing = Object.defineProperty({}, 'hash', {
+    get() {
+      throw new Error('this hash cannot be read')
+    }
+  })
+  // What the host says of the chat on screen: the active profile (for a chat of that profile, and for a chat
+  // that is not stored yet, which it has no owner to name for); another profile (a stored chat of that profile).
+  const ofWork = { profile: 'work', focusedSessionProfile: 'work' }
+  const notStored = ofWork
+  const ofDefault = { profile: 'work', focusedSessionProfile: 'default' }
+  out.route = {
+    newChatOfAnother: await chipAt(at(OTHER), notStored),
+    ownChat: await chipAt(at(OWN), ofWork),
+    ownChatUnnamed: await chipAt(at('#/0a0b0c0d'), ofWork),
+    hostWithout: await chipAt(at(OWN), { profile: 'work' }),
+    pages: {
+      sandbox: await chipAt(at('#/sandbox'), notStored),
+      settings: await chipAt(at('#/settings?agentProfile=default&section=system'), notStored),
+      none: await chipAt(at(''), notStored)
+    },
+    pageAfterAnother: await chipAt(at('#/sandbox'), ofDefault),
+    toAnother: kept(OWN, OTHER, notStored),
+    toOwn: kept(OTHER, OWN, notStored),
+    still: kept(OWN, OWN, ofWork),
+    noWindow: { own: kept(NO_WINDOW, NO_WINDOW, ofWork), other: kept(NO_WINDOW, NO_WINDOW, ofDefault) },
+    unreadable: {
+      throws: await chipAt(throwing, ofWork),
+      throwsOther: await chipAt(throwing, ofDefault),
+      noHash: await chipAt({}, ofWork),
+      noLocation: await chipAt(undefined, ofWork)
+    },
+    spelled: {
+      spaced: await chipAt(at('#/chat-a?profile=%20work%20'), ofWork),
+      plus: await chipAt(at('#/chat-a?profile=+work+'), ofWork),
+      encoded: await chipAt(at('#/chat-a?profile=w%6Frk'), ofWork),
+      empty: await chipAt(at('#/chat-a?profile='), ofWork),
+      blank: await chipAt(at('#/chat-a?profile=%20'), ofWork)
+    },
+    offElsewhere: await chipAt(at(OTHER), notStored, { data: onGoing, error: refusedConn })
+  }
+} catch (error) {
+  out.route.error = String(error && error.stack ? error.stack : error)
+}
+forget()
+P.forgetTold()
 
 process.stdout.write(JSON.stringify(out))
