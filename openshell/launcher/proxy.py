@@ -315,7 +315,11 @@ class Proxy:
         foreign = [v for v in req.query_values("profile") if not self._own_profile(v)]
         if handler is not None and not authed and not ticketed:
             return await _send(writer, json_response(401, {"detail": "Unauthorized"}))
-        if foreign:
+        # One request that asks for more than this profile is passed on as it is: the read of Hermes's list of
+        # cron jobs for ``all``, which the backend in the sandbox answers for this profile alone
+        # (``_is_cron_list_for_all``). Every other request that names a profile this launcher does not serve
+        # is refused, on a host route as well.
+        if foreign and not (handler is None and _is_cron_list_for_all(req, foreign)):
             return await _send(writer, json_response(403, {"detail": f"This sandboxed backend serves one profile; "
                                                                     f"{foreign[0]!r} is not it."}))
         if handler is not None:
@@ -440,6 +444,24 @@ def _with_note(response: bytes, note: Optional[dict]) -> bytes:
 
 def _is_status(req: Request) -> bool:
     return req.method == "GET" and req.path == "/api/status" and not req.is_upgrade
+
+
+# Hermes's list of cron jobs: the one route on which the ``profile`` value ``all`` is passed on.
+_CRON_LIST = "/api/cron/jobs"
+
+
+def _is_cron_list_for_all(req: Request, foreign: list[str]) -> bool:
+    """A GET of Hermes's list of cron jobs in which every ``profile`` value that is not this profile's own
+    (*foreign*) says ``all``, as the list reads it: stripped, in any case (``_list_cron_jobs_sync``). A backend
+    started with ``serve --isolated`` lists only its own profile for it.
+
+    The route is named because on a route that takes ``profile`` for a name, ``all`` is a profile's name. The
+    target must be this path as it was sent, followed by nothing but a query. One with a ``#`` is refused: the
+    launcher reads the query up to that mark, and a server that splits the target at ``?`` alone reads the
+    ``profile`` values behind the mark as well."""
+    return (req.method == "GET" and not req.is_upgrade
+            and req.target.partition("?")[0] == _CRON_LIST and "#" not in req.target
+            and all(value.strip().lower() == "all" for value in foreign))
 
 
 async def _pipe_kept(src: asyncio.StreamReader, dst: asyncio.StreamWriter, limit: int) -> Optional[bytes]:
