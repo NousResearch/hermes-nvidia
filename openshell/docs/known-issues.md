@@ -421,6 +421,14 @@ the review. The folder, with the snapshot in it, is then kept in
 A hidden credential file cannot be opened inside the sandbox, but its name and size can be seen
 there.
 
+## Cron jobs
+
+### A cron job does not run while the sandbox is on
+
+While the sandbox is on, a cron job of the profile (a "routine" in the desktop) does not start at
+its time, and **Run now** ends as failed. A job whose time passed runs after the sandbox is turned
+off. With the sandbox on, the desktop's Routines page lists the routines of that profile only.
+
 ## Review at switch-off
 
 ### Large files in the review
