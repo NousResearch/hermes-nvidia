@@ -53,6 +53,8 @@ NOT_SIGNED_IN = {
     "anthropic-file": ("No Anthropic credentials found.",) * 2,
     "anthropic-row": ("No Anthropic credentials found.",) * 2,
 }
+# A provider without its key reads as no provider: in one sentence for every home, or in one that names the profile.
+NO_PROVIDER = ("No LLM provider configured.", "Profile 'sb' has no model provider set.")
 
 
 # -- the Hermes root as a sandbox meets it -----------------------------------------------------------------------
@@ -366,5 +368,5 @@ def test_a_model_whose_key_the_sandbox_did_not_get_says_so(homes, stub, fence, t
     result.update(refused=fence.refused())
     record("signed_out_a_key", result)
     assert result["error"] and "Permission denied" not in result["says"] and "Errno" not in result["says"], result
-    assert "No LLM provider configured." in result["says"], result["says"]
+    assert any(text in result["says"] for text in NO_PROVIDER), result["says"]
     assert {kind for row in stub.rows() for kind in row["cred"].values()} <= {"absent"}  # the public model list

@@ -77,6 +77,17 @@ SIGN_INS = {"nous": sign_in_nous, "openai-codex": sign_in_codex, "xai-oauth": si
             "minimax-oauth": sign_in_minimax, "anthropic-file": sign_in_anthropic_file,
             "anthropic-row": sign_in_anthropic_row}
 
+
+def xai_address() -> str:
+    """Where this Hermes sends xAI's model requests. Hermes names the host in a constant of its own, and it is
+    not the same host in every release of Hermes."""
+    from urllib.parse import urlsplit
+
+    from hermes_cli.auth_constants import DEFAULT_XAI_OAUTH_BASE_URL
+
+    return f"{urlsplit(DEFAULT_XAI_OAUTH_BASE_URL).hostname}:443"
+
+
 # name: (the sign-ins made on the host, token variables, the model block, the credential the main request uses,
 #        the host and path of the main request)
 CASES = {
@@ -85,7 +96,7 @@ CASES = {
     "openai-codex": (["openai-codex"], {}, {"provider": "openai-codex", "default": "gpt-5.1-codex"},
                      "openai-codex:access_token", ("chatgpt.com:443", "/backend-api/codex/responses")),
     "xai-oauth": (["xai-oauth"], {}, {"provider": "xai-oauth", "default": "grok-4"}, "xai-oauth:access_token",
-                  ("api.x.ai:443", "/v1/responses")),
+                  (xai_address(), "/v1/responses")),
     "minimax-oauth": (["minimax-oauth"], {}, {"provider": "minimax-oauth", "default": "MiniMax-M2"},
                       "minimax-oauth:access_token", ("api.minimax.io:443", "/anthropic/v1/messages")),
     "anthropic-file": (["anthropic-file"], {}, {"provider": "anthropic", "default": "claude-sonnet-4-5"},
@@ -470,6 +481,22 @@ DEAD_CASES = {
     "nous-500": ("nous", (500, UNAVAILABLE), None, (), "returned a server error", 0, 0, True),
     "codex-500": ("openai-codex", (500, UNAVAILABLE), None, (), "returned a server error", 0, 0, True),
 }
+# A 403 from Nous Portal is no verdict on the sign-in to a Hermes whose classifier reads it as a refusal by a
+# policy of the account: that Hermes says so, tries no refresh and leaves the row, and the next turn works as
+# soon as the value is fresh.
+# case: (what the user reads, the fewest and the most refresh attempts, signed in again once the value is fresh)
+AS_A_POLICY = {"nous-403": ("Nous Portal refused this request because of a policy on your account", 0, 0, True)}
+
+
+def a_refusal_by_policy(provider: str, answer) -> bool:
+    """Whether this Hermes reads the model host's *answer* as a refusal by a policy of the account, which leaves
+    the sign-in out of it. Hermes's own classifier is asked, the one a turn acts on."""
+    from agent.error_classifier import FailoverReason, classify_api_error
+
+    status, body = answer
+    error = Exception(f"Error code: {status} - {body}")
+    error.status_code, error.body = status, body
+    return classify_api_error(error, provider=provider).reason is FailoverReason.provider_policy_blocked
 
 
 @pytest.mark.parametrize("case", sorted(DEAD_CASES))
@@ -495,6 +522,8 @@ def test_what_the_user_reads_when_a_placeholder_stops_resolving(case, homes, stu
         "failed": result.get("failed"), "final_response": str(result.get("final_response"))[:900],
         "error": str(result.get("error"))[:600], "requests": requests, "token_endpoint_calls": calls,
         "after_the_value_is_fresh_again": after, "token_endpoint_calls_afterwards": again["token_endpoint_calls"][len(calls):]})
+    if case in AS_A_POLICY and a_refusal_by_policy(model_cfg["provider"], answer):
+        said, fewest, most, signed_in_after = AS_A_POLICY[case]
     response, texts = str(result.get("final_response")), [said] if isinstance(said, str) else said
     assert result.get("failed") and any(text in response for text in texts), response
     if "rejected your sign-in" in response:

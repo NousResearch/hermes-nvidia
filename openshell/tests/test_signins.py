@@ -15,8 +15,20 @@ from openshell.launcher import signins  # noqa: E402
 CARRIED = ["nous", "openai-codex", "xai-oauth", "minimax-oauth", "anthropic"]
 IDS = {"nous": "nous:agent_key", "openai-codex": "openai-codex:access_token", "xai-oauth": "xai-oauth:access_token",
        "minimax-oauth": "minimax-oauth:access_token", "anthropic": "anthropic:oauth_token"}
-MODEL_HOST = {"nous": "inference-api.nousresearch.com", "openai-codex": "chatgpt.com", "xai-oauth": "api.x.ai",
+MODEL_HOST = {"nous": "inference-api.nousresearch.com", "openai-codex": "chatgpt.com",
               "minimax-oauth": "api.minimax.io", "anthropic": "api.anthropic.com"}
+
+
+def model_host(provider):
+    """The host this Hermes sends the model requests of *provider* to. Hermes names xAI's in a constant of its
+    own, and it is not the same host in every release of Hermes."""
+    if provider != "xai-oauth":
+        return MODEL_HOST[provider]
+    from urllib.parse import urlsplit
+
+    from hermes_cli.auth_constants import DEFAULT_XAI_OAUTH_BASE_URL
+
+    return urlsplit(DEFAULT_XAI_OAUTH_BASE_URL).hostname
 
 
 def signed_in(world, provider, about_to_expire=False):
@@ -128,7 +140,7 @@ def test_declare_hands_the_current_token_to_the_sink(world, provider):
     assert held["decl"].expires is True and held["decl"].placement == "bearer"
     assert expires_at == pytest.approx(world.clock() + world.issuers.ttl[provider], abs=5)
     assert one.env == "SANDBOX_" + one.id.replace(":", "_").replace("-", "_").upper() and one.expires_at == expires_at
-    assert MODEL_HOST[provider] in [e.host for e in held["decl"].endpoints]
+    assert model_host(provider) in [e.host for e in held["decl"].endpoints]
     assert all(e.port == 443 and e.path_prefix is None for e in held["decl"].endpoints)
     assert files_under(world.home) == home_before, "declaring wrote into the profile's home"
     assert world.issuers.refreshes(provider) == [], "a fresh token was renewed"
