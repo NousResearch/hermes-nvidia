@@ -60,7 +60,7 @@ def _inspect(cli: str, ref: str, run) -> Optional[dict]:
         data = json.loads(done.stdout or "[]")
     except ValueError:
         return None
-    return data[0] if data else None
+    return data[0] if isinstance(data, list) and data and isinstance(data[0], dict) else None
 
 
 def ensure_base_image(root: Path, container_cli: Optional[str], *, run=subprocess.run,
