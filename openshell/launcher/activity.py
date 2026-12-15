@@ -393,7 +393,7 @@ def _tool_calls(raw) -> list[dict]:
         calls = json.loads(raw) if isinstance(raw, str) else raw
     except ValueError:
         return []
-    return [c for c in calls or [] if isinstance(c, dict)]
+    return [c for c in calls if isinstance(c, dict)] if isinstance(calls, list) else []
 
 
 def _args(call: dict) -> dict:
