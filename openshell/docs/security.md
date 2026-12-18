@@ -116,13 +116,17 @@ plugins:
         relay_receipts: true
 ```
 
-Requires Hermes's `llm_http_response` hook and a compatible Relay build. The version bundled
-with Hermes may not yet have the required APIs; the plugin warns and skips capture if they
-are missing. This works inside the sandbox with in-process plugins, not plugin-host isolation.
+Requires NeMo Relay 1.0.0 and a Hermes build containing the
+[model-response hook](https://github.com/NousResearch/hermes-agent/pull/159454) and
+[Relay 1.0 support](https://github.com/NousResearch/hermes-agent/pull/172642).
+Use Hermes's supported runtime; do not override a runtime that pins Relay 0.11.x.
+The plugin warns and skips capture when the required Relay APIs are missing.
+This works inside the sandbox with in-process plugins, not plugin-host isolation.
 
 Receipts contain only the request ID and HTTP status, not other headers, bodies, prompts or
-credentials. Use Relay's `full` or `openinference` export mode to retain them. The plugin does
-not configure exporters or open network destinations.
+credentials. Configure Hermes's normal Relay integration and exporter, using `full` or
+`openinference` export mode to retain the receipt marks. The plugin does not configure
+exporters or open network destinations.
 
 A receipt means response headers arrived, not that a stream completed or a policy allowed
 the request. It is not an authorization token. Tool-subprocess requests are not covered.

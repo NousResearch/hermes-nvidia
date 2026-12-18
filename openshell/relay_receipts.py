@@ -17,13 +17,13 @@ def register(ctx) -> None:
     try:
         import nemo_relay
     except ImportError:
-        log.warning("OpenShell Relay receipts require NeMo Relay with active-scope and mark APIs")
+        log.warning("OpenShell Relay receipts require Hermes with NeMo Relay 1.0 support")
         return
     required = ("scope_stack_active", "capture_propagation_context", "fork_scope_stack", "use_scope_stack")
     if not all(callable(getattr(nemo_relay, name, None)) for name in required) or not callable(
         getattr(getattr(nemo_relay, "scope", None), "event", None)
     ):
-        log.warning("OpenShell Relay receipts require NeMo Relay with active-scope and mark APIs")
+        log.warning("OpenShell Relay receipts require Hermes with NeMo Relay 1.0 support")
         return
     ctx.register_hook("llm_http_response", partial(_record_receipt, nemo_relay))
 

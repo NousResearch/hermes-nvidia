@@ -48,7 +48,7 @@ def test_missing_or_incompatible_relay_warns_without_registering(monkeypatch, ca
     ctx = Context()
     relay_receipts.register(ctx)
     assert not ctx.hooks
-    assert "require NeMo Relay with active-scope and mark APIs" in caplog.text
+    assert "require Hermes with NeMo Relay 1.0 support" in caplog.text
 
 
 @pytest.fixture
