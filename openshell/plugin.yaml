@@ -3,8 +3,8 @@ version: 0.1.2
 manifest_version: 2
 api_version: 1
 requires_hermes: ">=0.23.6"
-# Registered only in a backend that the launcher started inside a sandbox.
-provides_hooks: [transform_tool_result]
+# Registered only in a backend that the launcher started inside a sandbox; receipts are opt-in.
+provides_hooks: [transform_tool_result, llm_http_response]
 description: Run a profile's Hermes backend inside an NVIDIA OpenShell sandbox, switched on and off per profile.
 author: Nous Research
 license: MIT
