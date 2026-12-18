@@ -124,9 +124,10 @@ The plugin warns and skips capture when the required Relay APIs are missing.
 This works inside the sandbox with in-process plugins, not plugin-host isolation.
 
 Receipts contain only the request ID and HTTP status, not other headers, bodies, prompts or
-credentials. Configure Hermes's normal Relay integration and exporter, using `full` or
-`openinference` export mode to retain the receipt marks. The plugin does not configure
-exporters or open network destinations.
+credentials. Configure Relay inside the sandbox, using `full` or `openinference` export
+mode to retain the receipt marks. The launcher does not copy the host's Relay configuration.
+Receipt capture does not configure exporters, enable the gateway's sandbox telemetry
+route, or open network destinations.
 
 A receipt means response headers arrived, not that a stream completed or a policy allowed
 the request. It is not an authorization token. Tool-subprocess requests are not covered.
