@@ -40,7 +40,7 @@ import re
 import time
 from typing import Callable, Optional
 
-from . import handback, pins
+from . import chat_store, handback, pins
 from .driver import REFUSAL_CHARS, NotSupported, PolicyRefused, ProposalChanged, shares_a_port
 from .layout import LayoutError
 from .local_models_page import LocalModelsRoutes
@@ -212,6 +212,9 @@ class HostRoutes:
             if callable(gone) and not gone():
                 sup.switching_off = False
                 return 409, {"detail": not_stopped(), "code": "sandbox_not_stopped"}, {}
+            if chat_store.away(sup.layout.state_dir):  # macOS: the host must not run the profile without them
+                sup.switching_off = False
+                return 409, {"detail": chat_store.STILL_AWAY, "code": "sandbox_not_stopped"}, {}
             async with self._handback_lock:
                 done = await asyncio.to_thread(hand_back, sup.layout, view, answer)
             if done["blocked"]:

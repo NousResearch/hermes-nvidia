@@ -142,7 +142,8 @@ def switch_on(body: Any = Body(None)):
         raise HTTPException(status_code=422, detail="wait is a number of seconds.")
     try:
         if wait is None:
-            return _switch.turn_on(layout, handback_answer=answer, handback_seen=seen)
+            return _switch.turn_on(layout, handback_answer=answer, handback_seen=seen,
+                                   drop=_switch.host_drop_after_answer)
         started = _switch.turn_on_within(layout, wait, handback_answer=answer, handback_seen=seen)
         return JSONResponse(status_code=202, content=started) if started.get("pending") else started
     except _switch.HandbackNeeded as exc:

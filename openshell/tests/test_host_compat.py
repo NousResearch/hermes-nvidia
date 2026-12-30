@@ -265,7 +265,7 @@ def test_a_check_that_breaks_answers_instead_of_raising(windows, monkeypatch):
     assert got["code"] == "check-failed" and got["reason"] == "Couldn't check this computer." and not got["ok"]
 
 
-@pytest.mark.parametrize("key,reason", [("macos", "Not supported on macOS yet."), ("freebsd14", "Not supported on this system.")])
+@pytest.mark.parametrize("key,reason", [("freebsd14", "Not supported on this system.")])
 def test_other_platforms(monkeypatch, key, reason):
     monkeypatch.setattr(C, "_platform_key", lambda: key)
     got = C.check()

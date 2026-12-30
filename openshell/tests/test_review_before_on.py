@@ -286,7 +286,8 @@ def test_the_host_route_lists_the_last_session_and_switch_on_needs_the_answer(en
     assert json.loads(refused.body) == {"detail": "7 changes need an answer.", "code": "handback_needs_answer",
                                         "unanswered": 7}
     assert api.switch_on({"handback": "keep", "seen": {"a": "b"}})["handback"] == {"reverted": TH.FOUR}
-    assert calls[-1] == {"handback_answer": "keep", "handback_seen": {"a": "b"}}
+    assert calls[-1] == {"handback_answer": "keep", "handback_seen": {"a": "b"},
+                       "drop": api._switch.host_drop_after_answer}
     assert api.switch_on(None)  # an older page sends no body
     from fastapi import HTTPException
 

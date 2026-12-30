@@ -284,11 +284,19 @@ def read_verdicts() -> dict:
     path = Path(os.environ.get(VERDICTS_ENV) or ".") / VERDICTS_FILE
     for _ in range(3):
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(verdict_text(path))
             return data if isinstance(data, dict) else {}
         except (OSError, ValueError):
             time.sleep(0.02)  # the launcher replaces the file atomically; a read can race the rename
     return {}
+
+
+def verdict_text(path: Path) -> str:
+    """The verdict file as it is now. On a Mac the sandbox's Linux keeps a name it has looked up, and goes on
+    reading the file that had it after the launcher put a new one in its place (measured: 2 of 22 replacements seen
+    within 13 s). Listing the folder makes it look the name up again."""
+    os.listdir(path.parent)
+    return path.read_text(encoding="utf-8")
 
 
 def feed_settle() -> Optional[float]:
@@ -323,7 +331,7 @@ def recorded_refusals(hosts: list, started: float, ended: Optional[float] = None
     if not hosts:
         return []
     try:
-        data = json.loads((Path(os.environ.get(VERDICTS_ENV) or ".") / VERDICTS_FILE).read_text(encoding="utf-8"))
+        data = json.loads(verdict_text(Path(os.environ.get(VERDICTS_ENV) or ".") / VERDICTS_FILE))
     except (OSError, ValueError):
         return []
     table = data.get("refused") if isinstance(data, dict) else None

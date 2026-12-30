@@ -41,6 +41,7 @@ import time
 from pathlib import Path
 from typing import Callable, Optional
 
+from . import engine
 from . import openshell_install as inst
 from .driver import DriverUnavailable
 
@@ -304,10 +305,12 @@ def _restrict_pki(pki: Path) -> None:
 
 
 def render_config(kind: str, *, gw: Path, name: str, port: int, root: Path, ident: dict,
-                  wxc_exec: Optional[Path] = None) -> str:
-    """The gateway's TOML (schema v2), loopback only, mTLS user auth required."""
+                  wxc_exec: Optional[Path] = None, socket_path: Optional[Path] = None) -> str:
+    """The gateway's TOML (schema v2), loopback only, mTLS user auth required. *socket_path*: the engine's
+    socket (Podman always, Docker on a Mac)."""
     pki = gw / "pki"
     lines = ["[openshell]", "version = 2", "", "[openshell.gateway]", f"name = {_toml_str(name)}"]
+    mac = ident.get("platform") == "darwin"
     if kind == "docker":
         images = ident.get("images") or {}
         lines += [f'bind_address = "127.0.0.1:{int(port)}"', 'compute_driver = "docker"',
@@ -316,9 +319,29 @@ def render_config(kind: str, *, gw: Path, name: str, port: int, root: Path, iden
                   "[openshell.gateway.ocsf_log]", f"path = {_toml_str(gw / 'ocsf' / 'gateway-ocsf.jsonl')}", "",
                   "[openshell.drivers.docker]", "allow_driver_config = true", "enable_bind_mounts = true",
                   f"sandbox_label = {_toml_str(name)}", 'image_pull_policy = "never"',
+                  # On a Mac the engine's host network is its virtual machine's: the supervisor reaches the
+                  # gateway, which listens on the Mac's loopback, by the name the engine gives the Mac.
+                  *([f"socket_path = {_toml_str(socket_path)}"] if socket_path else []),
+                  *(['supervisor_network_mode = "bridge"'] if mac else []),
                   f"supervisor_image = {_toml_str(images['openshell-supervisor']['ref'])}",
                   f"sandbox_runtime_image = {_toml_str(images['openshell-sandbox']['ref'])}", "",
                   "[openshell.drivers.docker.resource_admission]", "enabled = false"]
+    elif kind == "podman":
+        if socket_path is None:
+            raise DriverUnavailable("the Podman gateway needs the socket of the Podman machine")
+        images = ident.get("images") or {}
+        lines += [f'bind_address = "127.0.0.1:{int(port)}"', 'compute_driver = "podman"',
+                  'policy_validation_failure_mode = "fail_closed"', 'config_delivery_mode = "push"', "",
+                  "[openshell.gateway.mtls_auth]", "enabled = true", "",
+                  "[openshell.gateway.ocsf_log]", f"path = {_toml_str(gw / 'ocsf' / 'gateway-ocsf.jsonl')}", "",
+                  # Rootless Podman makes the user root inside a container unless told to keep the id. The
+                  # sandbox runs as the user, who owns the mounted profile and folders.
+                  "[openshell.drivers.podman]", f"socket_path = {_toml_str(socket_path)}", 'userns = "keep-id"',
+                  "allow_driver_config = true", "enable_bind_mounts = true",
+                  f"network_name = {_toml_str(name)}", 'image_pull_policy = "never"',
+                  f"supervisor_image = {_toml_str(images['openshell-supervisor']['ref'])}",
+                  f"sandbox_runtime_image = {_toml_str(images['openshell-sandbox']['ref'])}", "",
+                  "[openshell.drivers.podman.resource_admission]", "enabled = false"]
     elif kind == "mxc":
         if wxc_exec is None:
             raise DriverUnavailable("the MXC gateway needs wxc-exec (MXC 1.0 or newer)")
@@ -353,7 +376,7 @@ def service_spec(kind: str, *, gw: Path, port: int, root: Path, ident: dict,
     env = {"XDG_CONFIG_HOME": str(gw / "xdg-config"), "XDG_STATE_HOME": str(gw / "state"),
            "XDG_DATA_HOME": str(gw / "data"), "OPENSHELL_SYSTEM_GATEWAY_DIR": str(gw / "cli-system")}
     argv = [str(gateway_bin), "--config", str(gw / "gateway.toml")]
-    if kind == "docker":
+    if kind in ("docker", "podman"):
         # Local mTLS from this gateway's own PKI (server cert, client CA, sandbox JWT key).
         env["OPENSHELL_LOCAL_TLS_DIR"] = str(gw / "pki")
     else:
@@ -469,6 +492,16 @@ def service_state(root: Path, *, runtime=None, manager: Optional[Callable] = Non
     return (manager or manager_for)(_definition(Path(root), runtime)).state()
 
 
+def gateway_pid(root: Path, *, runtime=None) -> Optional[int]:
+    """On a Mac, the process launchd runs for this root's gateway; None when it does not say. Never raises."""
+    from .login_service import manager_for
+
+    try:
+        return manager_for(_definition(Path(root), runtime), platform="darwin").pid()
+    except Exception:
+        return None
+
+
 def stop_runtime_processes(root: Path, only: Optional[Path] = None) -> list[str]:
     """Kill processes running this root's installed OpenShell binaries (``only``: one binary). Nothing
     outside ``<root>/openshell/runtime`` is touched. The fallback when a service manager's stop leaves
@@ -527,7 +560,12 @@ def kind_for(platform: Optional[str] = None) -> str:
         return "docker"
     if key == "windows":
         return "mxc"
-    raise DriverUnavailable(f"no private OpenShell gateway for {key} yet (Linux and Windows only)")
+    if key == "darwin":
+        found = engine.mac_engine()
+        if found is None:
+            raise DriverUnavailable("The sandbox on macOS needs Podman or Docker, and neither was found.")
+        return found
+    raise DriverUnavailable(f"no private OpenShell gateway for {key} yet (Linux, macOS and Windows only)")
 
 
 def managed_defaults(root: Path, platform: Optional[str] = None) -> dict:
@@ -540,10 +578,10 @@ def managed_defaults(root: Path, platform: Optional[str] = None) -> dict:
     ident = inst.installed(root)
     if ident is None or (active_id and ident.get("id") != active_id):
         try:
-            ident = {"id": active_id or inst.pinned(key)["id"], "platform": key, "sdk": key == "linux"}
+            ident = {"id": active_id or inst.pinned(key)["id"], "platform": key, "sdk": key != "windows"}
         except DriverUnavailable:
             ident = {"id": "unavailable", "platform": key, "sdk": False}
-    sdk = inst.identity_dir(root, ident) / "python" if key == "linux" else None
+    sdk = inst.identity_dir(root, ident) / "python" if key != "windows" else None
     return {"gateway": gateway_name(root), "config_home": gw / "cli", "cli": inst.bin_path(root, ident, "openshell"),
             "sdk_path": sdk, "root": Path(root)}
 
@@ -560,7 +598,12 @@ def ensure_gateway(root: Path, *, kind: Optional[str] = None, wxc_exec: Optional
     manager = manager or manager_for
     root = Path(root)
     kind = kind or kind_for()
-    platform = "windows" if kind == "mxc" else "linux"
+    mac = kind != "mxc" and inst.platform_key() == "darwin"
+    platform = "windows" if kind == "mxc" else "darwin" if mac else "linux"
+    socket_path = None
+    if mac:
+        container_cli = container_cli or engine.find(kind)
+        socket_path = (engine.podman_socket if kind == "podman" else engine.docker_socket)(container_cli or kind, run=run)
     with _locked(root):
         ident = inst.ensure_installed(root, platform=platform, build_dir=build_dir, container_cli=container_cli,
                                       fetch=fetch, run=run)
@@ -571,7 +614,8 @@ def ensure_gateway(root: Path, *, kind: Optional[str] = None, wxc_exec: Optional
         port = int(state.get("port") or os.environ.get(PORT_ENV) or free_port())
         gateway_bin = inst.bin_path(root, ident, "openshell-gateway")
         ensure_pki(gw, gateway_bin, run=run)
-        config = render_config(kind, gw=gw, name=name, port=port, root=root, ident=ident, wxc_exec=wxc_exec)
+        config = render_config(kind, gw=gw, name=name, port=port, root=root, ident=ident, wxc_exec=wxc_exec,
+                               socket_path=socket_path)
         spec_for_service = service_spec(kind, gw=gw, port=port, root=root, ident=ident, wxc_exec=wxc_exec)
         desired = {"runtime_id": ident["id"], "config_sha256": hashlib.sha256(config.encode()).hexdigest(),
                    "port": port, "kind": kind,
@@ -592,7 +636,8 @@ def ensure_gateway(root: Path, *, kind: Optional[str] = None, wxc_exec: Optional
             if busy:
                 upgrade_pending = True  # keep serving the running version; restart once it is idle
                 return _result(root, gw, name, old, int(active["port"]), upgrade_pending=True, pending=desired,
-                               sandboxes=busy, kind=kind, container_cli=container_cli, run=run, base_image=base_image)
+                               sandboxes=busy, kind=kind, container_cli=container_cli, run=run, base_image=base_image,
+                               runtime=runtime)
         if active != desired:
             (gw / "gateway.toml").write_text(config, encoding="utf-8")
             _write_service(gw, spec_for_service)
@@ -622,7 +667,7 @@ def ensure_gateway(root: Path, *, kind: Optional[str] = None, wxc_exec: Optional
         _wait_healthy(root, gw, name, port, cli, service, timeout, run=run, sleep=sleep)
         inst.prune(root, keep={ident["id"]})
         return _result(root, gw, name, ident, port, kind=kind, container_cli=container_cli, run=run,
-                       base_image=base_image)
+                       base_image=base_image, runtime=runtime)
 
 
 def _active_ident(root: Path, active: dict) -> Optional[dict]:
@@ -652,7 +697,7 @@ def _wait_healthy(root: Path, gw: Path, name: str, port: int, cli: Path, service
 
 
 def _result(root: Path, gw: Path, name: str, ident: dict, port: int, *, kind: str, container_cli, run,
-            base_image: bool, upgrade_pending: bool = False, pending=None, sandboxes=None) -> dict:
+            base_image: bool, upgrade_pending: bool = False, pending=None, sandboxes=None, runtime=None) -> dict:
     out = {"gateway": name, "config_home": gw / "cli", "cli": inst.bin_path(root, ident, "openshell"),
            "sdk_path": inst.sdk_path(root, ident), "port": port, "endpoint": f"https://127.0.0.1:{port}",
            "runtime_id": ident["id"], "version": ident.get("version"), "kind": kind,
@@ -661,11 +706,27 @@ def _result(root: Path, gw: Path, name: str, ident: dict, port: int, *, kind: st
         out["pending"] = pending
     if sandboxes:
         out["sandboxes"] = sandboxes
-    if kind == "docker" and base_image:
+    if kind in ("docker", "podman") and base_image:
         from .base_image import ensure_base_image
 
         out["image"] = ensure_base_image(root, container_cli, run=run)["tag"]
+        if ident.get("platform") == "darwin":
+            out["image"] = mac_image(root, container_cli, out["image"], runtime=runtime, run=run)
     return out
+
+
+def mac_image(root: Path, container_cli: Optional[str], base: str, *, runtime=None, run=subprocess.run) -> str:
+    """The tag of the image a Mac's sandbox runs: this Hermes for Linux (``linux_runtime``), built when missing and
+    tried out in the engine's virtual machine (``engine.probe``)."""
+    from . import linux_runtime
+
+    if runtime is None:
+        from .layout import current_runtime
+
+        runtime = current_runtime()
+    tag = linux_runtime.ensure_runtime_image(root, container_cli, Path(runtime.code_dir), base, run=run)["tag"]
+    engine.probe(container_cli, tag, linux_runtime.image_python(), inst.runtime_dir(root), run=run)
+    return tag
 
 
 # -- who uses it, removal -----------------------------------------------------------------------
@@ -755,6 +816,13 @@ def _remove(root: Path, *, runtime=None, manager=None, run=subprocess.run) -> di
         time.sleep(0.25)
     else:  # the service manager stopped its process but not the gateway: end ours (runtime binaries only)
         errors.append(f"gateway still listening after the service stopped; killed {stop_runtime_processes(root)}")
+    if state.get("kind") == "podman":  # the network OpenShell's Podman driver made for this gateway
+        cli = engine.find("podman")
+        try:
+            if cli:
+                run([cli, "network", "rm", name], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError):
+            pass  # the machine is off: an empty network stays, and the next gateway of this root takes it again
     shutil.rmtree(gw, ignore_errors=True)
     if gw.exists():  # Windows: a file still held open by an exiting process
         time.sleep(2.0)

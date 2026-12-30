@@ -7,7 +7,7 @@ and back again.
 
 Do these in order. Each one links to its section.
 
-1. [Set up your system](#supported-platforms): the Windows version, or Docker on Linux.
+1. [Set up your system](#supported-platforms): the Windows version, Docker on Linux, or Podman or Docker on macOS.
 2. [Install Hermes](#install-hermes), with the desktop.
 3. [Set up a model and create a profile](#choose-a-profile).
 4. [Install the plugin for the profile](#install-the-plugin).
@@ -17,17 +17,18 @@ Do these in order. Each one links to its section.
 
 Steps 2 to 5 are typed in a terminal. Steps 6 and 7 are done in the desktop app.
 
-The `hermes` commands on these pages are the same in PowerShell and in a Linux shell.
+The `hermes` commands on these pages are the same in PowerShell and in a Linux or macOS shell.
 Commands that differ are shown once for each.
 
 ## Supported platforms
 
-The plugin supports Windows 11 and Linux, on x64 and arm64. macOS is not supported.
+The plugin supports Windows 11 and Linux, on x64 and arm64, and macOS on Apple silicon.
 
 Finish the setup for your system before you go on:
 
 - [Set up Windows](setup-windows.md)
 - [Set up Linux](setup-linux.md)
+- [Set up macOS](setup-macos.md)
 
 ## Install Hermes
 
@@ -48,7 +49,7 @@ irm https://hermes-agent.nousresearch.com/install.ps1 -OutFile "$env:TEMP\hermes
 powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\hermes-install.ps1" -IncludeDesktop
 ```
 
-Linux:
+Linux and macOS:
 
 ```bash
 curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash -s -- --include-desktop
@@ -152,7 +153,11 @@ hermes -p work sandbox runtime status
 ```
 
 The files are installed in `openshell/runtime/` in the Hermes data folder.
-That folder is `%LOCALAPPDATA%\hermes` on Windows and `~/.hermes` on Linux.
+That folder is `%LOCALAPPDATA%\hermes` on Windows and `~/.hermes` on Linux and macOS.
+
+On macOS the command installs what it does on Linux, with the Mac's own OpenShell programs, and
+builds the image with Hermes for Linux. `runtime status` shows `openshell-macos-v0.1.9`. See
+[Set up macOS](setup-macos.md#the-first-switch-on).
 
 | | Windows | Linux |
 |---|---|---|
@@ -229,5 +234,6 @@ When the repository holds no newer commit, it prints `Plugin openshell is alread
 5. Optional: delete `openshell/<profile>/` in the Hermes data folder. It holds the saved folders,
    sites and card log. Delete the profile itself with `hermes profile delete work`.
 6. Windows: remove what [Set up Windows](setup-windows.md#remove-the-windows-prerequisites) lists.
-7. Linux: remove the images if you don't need them. See
-   [Set up Linux](setup-linux.md#remove-the-images).
+7. Linux and macOS: remove the images if you don't need them. See
+   [Set up Linux](setup-linux.md#remove-the-images) or
+   [Set up macOS](setup-macos.md#remove-the-images).

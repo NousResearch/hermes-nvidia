@@ -1180,7 +1180,24 @@ def validate_folder(raw: str, layout: ProfileLayout) -> Path:
         if _overlaps(path, folder) or (theirs is not None and theirs in above) \
                 or (own is not None and own in identities(folder, plain)):
             raise LayoutError(refusal)
+    _on_a_mac(path)
     return path
+
+
+def _on_a_mac(path: Path) -> None:
+    """On macOS the sandbox's own Hermes lies at ``/opt/hermes`` of its image, which a folder of this Mac mounted
+    there or above would cover, and the engine's virtual machine sees only the folders it shares."""
+    from . import engine
+
+    if not engine.on_mac():
+        return
+    from .linux_runtime import IMAGE_ROOT
+
+    if _overlaps(path, IMAGE_ROOT):
+        raise LayoutError(f"{path} can't be shared: the sandbox keeps its own Hermes in {IMAGE_ROOT}.")
+    if not engine.shares(path):
+        raise LayoutError(f"{path} can't be shared: {(engine.mac_engine() or 'the container engine').capitalize()} "
+                          "does not share it with its virtual machine. Use a folder in your home folder.")
 
 
 def _overlaps(a: Path, b: Path) -> bool:
