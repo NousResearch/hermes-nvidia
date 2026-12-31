@@ -54,7 +54,7 @@ import sys
 from pathlib import Path
 
 _DESCRIPTION = ("Run this profile's Hermes backend inside an OpenShell sandbox (Windows: MXC process containers "
-                "through OpenShell's MXC driver; Linux: Docker), through a private mTLS gateway, behind an "
+                "through OpenShell's MXC driver; Linux: Docker; macOS: Podman or Docker), through a private mTLS gateway, behind an "
                 "authenticating loopback proxy. Credential files stay on the host.")
 
 
@@ -450,7 +450,7 @@ def _pins_are_ours(layout) -> bool:
 
 
 def make_driver(spec: dict):
-    """The OpenShell driver for this OS (Windows: OpenShell's MXC driver; Linux: Docker)."""
+    """The OpenShell driver for this OS (Windows: OpenShell's MXC driver; Linux: Docker; macOS: Podman or Docker)."""
     from .launcher.driver import DriverUnavailable
     from .launcher.spec import default_driver
 
@@ -1029,10 +1029,20 @@ def _cmd_gateway(args) -> int:
     return 0
 
 
-def _cmd_runtime(args) -> int:
-    import shutil
+def _mac_image(root: Path) -> dict:
+    """On macOS, ``{"image": ...}``: Hermes for Linux, which the sandbox runs, built now so that the first switch-on
+    does not have to (launcher/linux_runtime.py). Nothing on another system."""
+    from .launcher import engine, gateway_service
+    from .launcher.base_image import ensure_base_image
 
-    from .launcher import gateway_service
+    if not engine.on_mac():
+        return {}
+    cli = engine.container_cli()
+    return {"image": gateway_service.mac_image(root, cli, ensure_base_image(root, cli)["tag"])}
+
+
+def _cmd_runtime(args) -> int:
+    from .launcher import engine, gateway_service
     from .launcher import openshell_install as inst
     from .launcher.driver import DriverUnavailable
 
@@ -1050,8 +1060,9 @@ def _cmd_runtime(args) -> int:
                       "dir": str(inst.runtime_dir(root)), **_windows_programs(root)}
         elif args.action == "install":
             ident = inst.ensure_installed(root, build_dir=Path(args.build_dir) if args.build_dir else None,
-                                          container_cli=shutil.which("docker") or shutil.which("podman"))
+                                          container_cli=engine.container_cli())
             result = {"installed": ident, "dir": str(inst.identity_dir(root, ident)),
+                      **_mac_image(root),
                       **_windows_programs(root, install=True)}
         else:
             if gateway_service.gateway_dir(root).exists():

@@ -134,3 +134,18 @@ def _x64_windows_installs(request, monkeypatch):
     compat_modules()  # registers the dashboard router's package name
     for name in ("openshell.launcher.openshell_install", f"{_ROUTER_PKG}.launcher.openshell_install"):
         monkeypatch.setattr(importlib.import_module(name), "windows_arch", lambda: "x86_64")
+
+
+@pytest.fixture(autouse=True)
+def _not_a_mac(monkeypatch):
+    """The tests describe a Linux or a Windows computer unless they say otherwise: on a developer's Mac the driver
+    and the installer would take the Mac's own path and ask the real container engine. Tests of that path
+    (test_macos.py) turn it on themselves, on any computer."""
+    if sys.platform != "darwin":
+        return
+    compat_modules()  # registers the dashboard router's package name
+    for pkg in ("openshell", _ROUTER_PKG):
+        monkeypatch.setattr(importlib.import_module(f"{pkg}.launcher.engine"), "on_mac", lambda: False)
+        monkeypatch.setattr(importlib.import_module(f"{pkg}.launcher.openshell_install"), "platform_key",
+                            lambda sys_platform=None, _real=importlib.import_module(
+                                f"{pkg}.launcher.openshell_install").platform_key: _real(sys_platform or "linux"))

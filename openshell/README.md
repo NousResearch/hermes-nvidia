@@ -11,12 +11,13 @@ The sandbox reaches only the folders and websites you allowed.
 
 The plugin is in beta. Its limits and open problems are in [Known issues](docs/known-issues.md).
 
-The plugin supports Windows 11 and Linux, on x64 and arm64. macOS is not supported.
+The plugin supports Windows 11 and Linux, on x64 and arm64, and macOS on Apple silicon.
 
 | Platform | Isolation |
 |---|---|
 | Windows 11 | Microsoft MXC process containers |
 | Linux | Docker |
+| macOS | Podman or Docker |
 
 ## Requirements
 
@@ -24,6 +25,7 @@ The plugin supports Windows 11 and Linux, on x64 and arm64. macOS is not support
   [Set up Windows](docs/setup-windows.md).
 - **Linux:** x86_64 or aarch64 with glibc, Linux 6.2 or newer, Docker and a systemd user session.
   See [Set up Linux](docs/setup-linux.md).
+- **macOS:** Apple silicon, and Podman or Docker. See [Set up macOS](docs/setup-macos.md).
 - **Hermes:** v0.23.6 or newer. See [Install Hermes](docs/install.md#install-hermes).
 - **A profile** other than the default one, with a model whose context is at least 64K tokens.
 
@@ -47,7 +49,7 @@ The plugin supports Windows 11 and Linux, on x64 and arm64. macOS is not support
    hermes -p work sandbox off
    ```
 
-The commands are the same in PowerShell and in a Linux shell.
+The commands are the same in PowerShell and in a Linux or macOS shell.
 For the desktop's Sandbox page, also
 [turn on the plugin in the desktop](docs/install.md#turn-on-the-plugin-in-the-desktop).
 Then follow [Use the sandbox](docs/using.md).
@@ -61,7 +63,7 @@ flowchart LR
         launcher["Launcher and its proxy"]
         gateway["Private OpenShell gateway"]
         osproxy["OpenShell's proxy"]
-        subgraph sandbox["Sandbox (MXC on Windows, Docker on Linux)"]
+        subgraph sandbox["Sandbox (MXC on Windows, Docker on Linux, Podman or Docker on macOS)"]
             backend["The profile's Hermes backend"]
         end
     end
@@ -90,6 +92,7 @@ More in [How it works](docs/how-it-works.md).
 | [Install](docs/install.md) | Install Hermes and the plugin, check, update, uninstall |
 | [Set up Windows](docs/setup-windows.md) | Windows version, MXC and the sandbox's shell |
 | [Set up Linux](docs/setup-linux.md) | Kernel, Docker and the systemd user session |
+| [Set up macOS](docs/setup-macos.md) | Podman or Docker, and the image with Hermes for Linux |
 | [Use the sandbox](docs/using.md) | Turn it on and off, add folders, allow websites |
 | [Approval cards](docs/cards.md) | Answer the sandbox's questions in a chat |
 | [Review changes at switch-off](docs/switching-off.md) | What the sandbox changed, Revert and Keep |

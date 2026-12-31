@@ -96,6 +96,11 @@ Its files are in `openshell/runtime/gateway/` in the Hermes data folder.
 | The shell | busybox-w32, because Git Bash can't start inside MXC | The base image's shell |
 | How credential files are hidden | MXC denied paths | Empty read-only mounts |
 
+On macOS the sandbox is a Linux container in the virtual machine of Podman or Docker, through
+OpenShell's driver for each. It differs from Linux in one row: Hermes inside is the installed source
+tree with Linux builds of the packages its `uv.lock` names, in an image built on your computer. The
+gateway runs on the Mac.
+
 ## Inside the sandbox
 
 - A start-up step writes the stand-in sign-in files before Hermes starts. See
@@ -141,6 +146,17 @@ profile is signed in to a provider the sandbox can use. See [Provider sign-ins](
 - A store the sandbox creates, or anything it puts where one of those links was, is moved out of
   the profile.
 
+### On macOS
+
+As on Linux, with one rule more. A Mac's file system usually takes `KEY` and `key` for the same name.
+A mount over a folder hides it under every spelling; a mount over a single file hides one spelling. So
+the launcher refuses to start while a credential file lies where only a mount on the file itself
+would hide it.
+
+The chats (`state.db`) are not shared with the sandbox either. While it is on, the profile's `state.db`
+is a link that leads to a copy on the Mac, and in the sandbox to a volume of the virtual machine with
+the database in use. See [Set up macOS](setup-macos.md#chats-while-the-sandbox-is-on).
+
 ### A copy that appears while the sandbox is on
 
 What a sandbox may not read is fixed when it starts. When a copy of a credential file appears at
@@ -150,7 +166,7 @@ hide" and the file's name. Until that restart is done, the sandbox can read the 
 
 ## Host-only state
 
-The Hermes data folder is `%LOCALAPPDATA%\hermes` on Windows and `~/.hermes` on Linux.
+The Hermes data folder is `%LOCALAPPDATA%\hermes` on Windows and `~/.hermes` on Linux and macOS.
 No sandbox is given these folders, with one exception: a Windows sandbox may read the folder
 that holds its shell.
 

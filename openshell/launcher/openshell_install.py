@@ -100,11 +100,23 @@ def pinned(platform: Optional[str] = None, *, arch: Optional[str] = None) -> dic
     architecture), with ``arch`` set."""
     key = platform or platform_key()
     pins = load_pins()
-    if key not in ("linux", "windows"):
-        raise InstallError(f"OpenShell is not available for {key} yet (Linux and Windows only).")
+    if key not in ("linux", "windows", "darwin"):
+        raise InstallError(f"OpenShell is not available for {key} yet (Linux, macOS and Windows only).")
     if key == "windows":
         return windows_pin(pins[key], arch or windows_arch())
-    return pins[key]
+    return darwin_pin(pins) if key == "darwin" else pins[key]
+
+
+def darwin_pin(pins: dict) -> dict:
+    """The Mac's build: the linux pin (one release: its checksum files, images and SDK) with the Mac's own id, its
+    CLI and gateway, and its wheels in place of the ones built for Linux. The supervisor and the sandbox program
+    stay the Linux ones: they run in the engine's virtual machine, and are what the images are compared with."""
+    linux, mac = pins["linux"], pins["darwin"]
+    wheels = mac.get("python_deps") or {}
+    deps = [{**dep, "wheels": [*wheels.get(dep["name"], []), *(w for w in dep["wheels"] if not w.get("libc"))]}
+            for dep in linux.get("python_deps") or []]
+    return {**linux, "id": mac["id"], "python_deps": deps,
+            "assets": {arch: {**linux["assets"][arch], **own} for arch, own in mac["assets"].items()}}
 
 
 def windows_arch() -> str:
@@ -244,7 +256,7 @@ def ensure_installed(root: Path, *, platform: Optional[str] = None, build_dir: O
         raise InstallError(f"OpenShell for Windows is not installed and the pin names no archive to download. "
                            f"Install the pinned {hostarch.label(want['arch'])} build {want['id']} once: "
                            f"`hermes sandbox runtime install --build-dir <dir>` (or set {BUILD_DIR_ENV}).")
-    return install_linux(root, container_cli=container_cli, fetch=fetch, run=run)
+    return install_linux(root, container_cli=container_cli, fetch=fetch, run=run, platform=key)
 
 
 def _activate(root: Path, staging: Path, ident: dict) -> dict:
@@ -478,13 +490,14 @@ def parse_checksums(text: str) -> dict:
 
 
 def install_linux(root: Path, *, container_cli: Optional[str] = None, fetch: Optional[Fetch] = None,
-                  run=subprocess.run, machine: Optional[str] = None) -> dict:
-    want = pinned("linux")
+                  run=subprocess.run, machine: Optional[str] = None, platform: str = "linux") -> dict:
+    """Install the pinned release for *platform*: ``linux``, or ``darwin`` for a Mac (``darwin_pin``)."""
+    want = pinned(platform)
     fetch = fetch or _download
     arch = linux_arch(machine)
     assets = want["assets"].get(arch)
     if not assets:
-        raise InstallError(f"OpenShell {want['version']} has no Linux release for {arch}")
+        raise InstallError(f"OpenShell {want['version']} has no {'macOS' if platform == 'darwin' else 'Linux'} release for {arch}")
     staging = _staging(root, want["id"])
     try:
         dl = staging / "downloads"
@@ -517,7 +530,7 @@ def install_linux(root: Path, *, container_cli: Optional[str] = None, fetch: Opt
                                fetch=fetch, scratch=dl, machine=arch)
         images = verify_images(want.get("images") or {}, staging / "bin", container_cli, run=run)
         shutil.rmtree(dl, ignore_errors=True)
-        ident = {"id": want["id"], "version": want["version"], "platform": "linux", "arch": arch,
+        ident = {"id": want["id"], "version": want["version"], "platform": platform, "arch": arch,
                  "source": want["release_url"], "assets": verified, "binaries": binaries, "sdk": True,
                  "sdk_deps": sdk_info, "images": images, "installed_at": time.time()}
         return _activate(root, staging, ident)

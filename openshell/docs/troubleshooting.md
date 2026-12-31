@@ -39,6 +39,21 @@ The Sandbox page says why, with **Check again**.
 | "This user can't use Docker." | Add this user to the `docker` group, sign in again, then check again |
 | "Docker isn't running." | Start Docker, then check again |
 
+### Reasons on macOS
+
+| The page says | What to do |
+|---|---|
+| "Needs a Mac with Apple silicon." | The sandbox does not run on an Intel Mac |
+| "Hermes runs as an Intel app on this Mac." | Install Hermes for Apple silicon, then check again |
+| "Needs Podman or Docker." | See [Set up macOS](setup-macos.md#install-podman) |
+| "The Podman machine isn't running." | Run `podman machine start`, then check again |
+| "Docker isn't running." | Start Docker, then check again |
+| "The Podman machine runs containers as root." | Run `podman machine stop`, `podman machine set --rootful=false` and `podman machine start`, then check again |
+| "Podman's Linux is too old for the sandbox." | Update Podman and its machine, then check again |
+| "The sandbox didn't start: ... could read it under another spelling of its name. ..." | Move the named file out of the profile folder. See [How it works](how-it-works.md#on-macos) |
+| "The newest chats couldn't be copied back ..." | Run `podman machine start`, then turn the sandbox off again |
+| "sandbox exited with 1", after the virtual machine stopped | Start the machine, then turn the sandbox off and on |
+
 ### The sandbox did not start
 
 | The page says | What to do |
@@ -55,7 +70,6 @@ profile runs on the host.
 
 | The page says | What to do |
 |---|---|
-| "Not supported on macOS yet." | Use Windows 11 or Linux |
 | "Not available for the default profile yet." | Use another profile |
 | "Not available for a profile named runtime." | Use another profile |
 | "Needs a newer version of Hermes." | Run `hermes update` |
@@ -127,7 +141,7 @@ The page then says "The sandbox's gateway stopped. Turn the sandbox off, then on
 
 ## Find the logs
 
-The Hermes data folder is `%LOCALAPPDATA%\hermes` on Windows and `~/.hermes` on Linux.
+The Hermes data folder is `%LOCALAPPDATA%\hermes` on Windows and `~/.hermes` on Linux and macOS.
 Inside it:
 
 | What | Where |

@@ -6,7 +6,7 @@ This repo holds three Hermes plugins. `nvidia-app` and `nvidia-broadcast` each c
 |---|---|---|
 | `nvidia-app` | NVIDIA App 11.0.0 | streamable-http on loopback; the runtime endpoint is published by the app in its McpServer `server.json` |
 | `nvidia-broadcast` | NVIDIA Broadcast 2.3.0 | streamable-http on loopback; the gateway binds the first free port from 18100 and records it in `%APPDATA%/nvidia-broadcast/gateway.json` |
-| `openshell` | NVIDIA OpenShell v0.1.9 on Linux (Docker) or Windows 11 (MXC, NVIDIA's signed Windows package); the builds are pinned in `openshell/runtime/pins.json` | none; runs a profile's Hermes backend in an OpenShell sandbox (`openshell/README.md`) |
+| `openshell` | NVIDIA OpenShell v0.1.9 on Linux (Docker), macOS (Podman or Docker) or Windows 11 (MXC, NVIDIA's signed Windows package); the builds are pinned in `openshell/runtime/pins.json` | none; runs a profile's Hermes backend in an OpenShell sandbox (`openshell/README.md`) |
 
 Install from the repo subdirectories:
 

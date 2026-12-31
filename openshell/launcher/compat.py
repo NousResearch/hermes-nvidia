@@ -30,7 +30,10 @@ notification (the sandbox's network broker), and a Docker daemon this user can r
 user namespaces are not needed: Docker creates the containers, and the sandbox blocks new user
 namespaces itself.
 
-macOS: not supported yet.
+macOS (OpenShell on Podman or Docker, whose containers run in a Linux virtual machine): Apple silicon, one of the two
+engines installed and answering (``engine.py``), a rootless Podman machine, and Linux 6.2 or newer in the virtual
+machine. Whether that Linux has Landlock and sees the Hermes data folder takes a container to find out: the switch-on
+tries both (``engine.probe``).
 """
 from __future__ import annotations
 
@@ -113,7 +116,7 @@ def _check(platform: str, wxc_exec: Optional[Path]) -> dict:
     if platform == "linux":
         return check_linux()
     if platform == "macos":
-        return _result(False, platform, "macos", "Not supported on macOS yet.")
+        return check_macos()
     return _result(False, platform, "unsupported-os", "Not supported on this system.")
 
 
@@ -414,3 +417,60 @@ def check_linux() -> dict:
         return fail("docker-permission", "This user can't use Docker.",
                     {"text": "Add this user to the docker group, sign in again, then check again."}, said)
     return fail("docker-unreachable", "Docker isn't running.", {"text": "Start Docker, then check again."}, said)
+
+
+# -- macOS ----------------------------------------------------------------------------------------
+
+PODMAN_INSTALL_URL = "https://podman.io/docs/installation#macos"
+
+
+def _apple_silicon() -> bool:
+    """Whether this Mac has an Apple chip, also under an Intel Python that Rosetta translates."""
+    if _machine() == "arm64":
+        return True
+    try:
+        done = subprocess.run(["/usr/sbin/sysctl", "-n", "hw.optional.arm64"], capture_output=True, text=True,
+                              timeout=5, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return (done.stdout or "").strip() == "1"
+
+
+def check_macos() -> dict:
+    from . import engine
+
+    found: dict = {"arch": _machine()}
+
+    def fail(code, reason, action=None, detail=None):
+        return _result(False, "macos", code, reason, action, detail=detail, facts=found)
+
+    if not _apple_silicon():
+        return fail("arch", "Needs a Mac with Apple silicon.", detail=f"machine {found['arch']}")
+    if _machine() != "arm64":
+        return fail("rosetta", "Hermes runs as an Intel app on this Mac.",
+                    {"text": "Install Hermes for Apple silicon, then check again."}, f"machine {found['arch']}")
+    name = engine.mac_engine()
+    cli = engine.find(name) if name else None
+    found.update(engine=name, engine_cli=cli)
+    if name is None or cli is None:
+        want = (os.environ.get(engine.ENGINE_ENV) or "").strip()
+        return fail("engine-missing", "Needs Podman or Docker.",
+                    {"text": "Install Podman and start its machine, then check again.", "label": "Install Podman",
+                     "url": PODMAN_INSTALL_URL}, f"{engine.ENGINE_ENV}={want}" if want else None)
+    said = engine.facts(name, cli)
+    if "error" in said:
+        if name == "podman":
+            return fail("podman-unreachable", "The Podman machine isn't running.",
+                        {"text": "Run `podman machine start` in Terminal, then check again."}, said["error"])
+        return fail("docker-unreachable", "Docker isn't running.", {"text": "Start Docker, then check again."},
+                    said["error"])
+    found.update({f"engine_{key}": value for key, value in said.items()})
+    if name == "podman" and not said["rootless"]:
+        return fail("podman-rootful", "The Podman machine runs containers as root.",
+                    {"text": "Run `podman machine stop`, `podman machine set --rootful=false` and "
+                             "`podman machine start` in Terminal, then check again."})
+    if _kernel_at_least(said["kernel"], (6, 2)) is not True:
+        return fail("engine-kernel", f"{name.capitalize()}'s Linux is too old for the sandbox.",
+                    {"text": f"Update {name.capitalize()}, then check again."},
+                    f"kernel {said['kernel'] or 'unknown'}; 6.2 or newer is required")
+    return _result(True, "macos", "ok", facts=found)

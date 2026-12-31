@@ -73,6 +73,7 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
+from . import chat_store
 from . import held as held_files
 
 log = logging.getLogger("openshell.handback")
@@ -2195,6 +2196,8 @@ class _Diff:
         now_rel, now = self.now.get(key, (None, _ABSENT))
         rel, known = rel or now_rel, was if was is not _ABSENT else now
         same_link = was["type"] == "link" and was.get("link") == now.get("link")
+        if now["type"] == "link" and chat_store.own_link(self.store.parent, rel, now.get("link")):
+            return  # macOS: the launcher's own link to the chats, there while the sandbox is on
         if now["type"] == "link" and now.get("outside") and not same_link:
             # A revert takes the link out and puts back what the record has in its place. A file there of which
             # no copy was kept does not come back, and the row says so before it is answered.

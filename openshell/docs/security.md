@@ -63,7 +63,8 @@ So inside a Windows sandbox the plugin lists `127.0.0.1`, `localhost` and `::1` 
   [API keys and providers](credentials.md#how-a-key-reaches-the-sandbox).
 - Sign-in tokens stay on the host. The sandbox gets a stand-in file with no token and no refresh
   grant. See [Provider sign-ins](sign-ins.md#what-the-sandbox-gets).
-- Credential files are hidden with MXC denied paths on Windows and with read-only mounts on Linux.
+- Credential files are hidden with MXC denied paths on Windows and with read-only mounts on Linux
+  and macOS.
   See [How it works](how-it-works.md#how-credential-files-are-hidden).
 - A key written anywhere in `config.yaml`, which the sandbox reads, keeps the switch off until it
   is moved to `.env`. So does a key in a copy of `config.yaml` in the profile folder.
@@ -99,6 +100,9 @@ See [Set up Windows](setup-windows.md#use-a-copy-of-your-own).
 - Only the four pinned programs are unpacked, from the Windows zip's `bin` folder. The package's
   scripts, SDKs and documents are never written to disk.
 - The Linux base image is built on your computer, on a base that is pinned by digest.
+- On macOS the image with Hermes for Linux is built on that base. Its packages are checked against the
+  hashes in Hermes's `uv.lock`, by a `uv` that is pinned by digest. Debian's compiler packages, used in
+  a build stage of their own, come from Debian's signed archive.
 
 ## Telemetry
 

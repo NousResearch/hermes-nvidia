@@ -16,6 +16,9 @@ the pinned OpenShell builds are changed.
 | `dashboard/` | The routes the host backend answers for a profile whose sandbox is off |
 | `runtime/pins.json` | The OpenShell builds the plugin installs, with their hashes |
 | `runtime/Containerfile` | The Linux sandbox's base image |
+| `runtime/Containerfile.macos`, `launcher/linux_runtime.py` | macOS: the image with Hermes for Linux |
+| `launcher/chat_store.py` | macOS: the profile's chats, in a volume while the sandbox is on |
+| `launcher/engine.py` | The container engine: which one, and what the launcher asks it |
 | `tests/` | The test suite |
 | `docs/` | These pages |
 
@@ -80,6 +83,8 @@ Each field is explained by a comment key beside it (`_comment`, `_version`, `_fe
 | `windows` | NVIDIA's signed Windows package from the OpenShell v0.1.9 release: the zip and each of the four programs by sha256, the publisher (`signer`), and the `features` the build has. The `aarch64` block inside it is the Arm64 package. |
 | `windows_previous` | The pin of the package before it, from the v0.1.8 release. Nothing reads it unless it is put back under the name `windows`. |
 | `windows_programs` | Windows only: MXC's `wxc-exec` (the npm package by its integrity value, the file for each architecture by sha256, and its publisher) and the sandbox's shell, busybox-w32 (the file for each architecture by its address and sha256) |
+| `darwin` | The Mac's part of the same release: its CLI and gateway, and the wheels built for macOS. The rest is taken from `linux`. |
+| `linux_runtime` | macOS: the `uv` image that installs Hermes's packages for Linux, by digest |
 | `base_image` | The Linux base image's repository name and its base, by digest |
 
 When a pin's version changes, update the versions these pages name: [Install](install.md),

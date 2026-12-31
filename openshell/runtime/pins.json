@@ -166,6 +166,28 @@
       }
     }
   },
+  "_darwin": "The Mac's OpenShell: the CLI and the gateway are the release's Apple Silicon programs. The supervisor and the sandbox program run in the engine's Linux virtual machine, so they are the Linux ones of the linux block. Checksum files, images, SDK and release address are the linux block's: one release, pinned once. The python_deps wheels replace the ones built for Linux.",
+  "darwin": {
+    "id": "openshell-macos-v0.1.9",
+    "assets": {
+      "aarch64": {
+        "openshell": "openshell-aarch64-apple-darwin.tar.gz",
+        "openshell-gateway": "openshell-gateway-aarch64-apple-darwin.tar.gz"
+      }
+    },
+    "python_deps": {
+      "protobuf": [
+        {"file": "protobuf-6.33.6-cp39-abi3-macosx_10_9_universal2.whl", "sha256": "9720e6961b251bde64edfdab7d500725a2af5280f3f4c87e57c0208376aa8c3a",
+         "url": "https://files.pythonhosted.org/packages/5c/01/a3c3ed5cd186f39e7880f8303cc51385a198a81469d53d0fdecf1f64d929/protobuf-6.33.6-cp39-abi3-macosx_10_9_universal2.whl"}],
+      "grpcio": [
+        {"file": "grpcio-1.84.0-cp314-cp314-macosx_11_0_universal2.whl", "python": "cp314", "sha256": "3de427b05f244ba2c2a9bdc67e7a6731c8340811524ecc4435466549f8af1d17",
+         "url": "https://files.pythonhosted.org/packages/cd/b4/6b76b429f3f9b901cdbc306c81364d708bc957f847a05cbd1046cd2d05d8/grpcio-1.84.0-cp314-cp314-macosx_11_0_universal2.whl"}]
+    }
+  },
+  "_linux_runtime": "The uv image that installs Hermes's packages into the Linux runtime of a Mac's sandbox (launcher/linux_runtime.py), by the digest of its multi-architecture index.",
+  "linux_runtime": {
+    "uv": "ghcr.io/astral-sh/uv:0.13.5@sha256:32a7bb39b496babbd997b0a39a4d66c126bdaf5661b302bf6f06abda8deca6ff"
+  },
   "base_image": {
     "repository": "hermes-sandbox-base",
     "base": "debian:trixie-slim@sha256:62bd423aeee912639ca8ee681c2b762cb3e25137e0a92b20be455898a9f034ad"

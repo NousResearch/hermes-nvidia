@@ -10,6 +10,7 @@ The plugin's overview and quickstart are in the [README](../README.md).
 | [Install, update and uninstall](install.md) | Hermes, the plugin, a computer check and OpenShell |
 | [Set up Windows](setup-windows.md) | Windows version, MXC and the sandbox's shell |
 | [Set up Linux](setup-linux.md) | Kernel, Docker and the systemd user session |
+| [Set up macOS](setup-macos.md) | Podman or Docker, and the image with Hermes for Linux |
 
 ## Use
 

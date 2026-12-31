@@ -6,7 +6,14 @@ This page lists the limits and open problems of the beta, with what to do about 
 
 ### macOS
 
-macOS is not supported.
+- Only Podman was tested on a Mac. The Docker path has not been run there.
+- Intel Macs are not supported.
+- When the virtual machine stops, the sandbox ends and does not start again by itself. Start the
+  machine, then turn the sandbox off and on.
+- When the sandbox is turned on while Hermes has the profile open, Hermes keeps a copy of the chats in
+  the profile folder, `state.db.retired-wal-...`. It is not removed by the plugin.
+- Voice, wake word and computer use are left out of the sandbox's Hermes: a container has no
+  microphone and no screen.
 
 ### The default profile can't be switched on
 
@@ -30,6 +37,14 @@ It does not follow `sandbox on` for the profile it shows: the window keeps sayin
 is stopping and that the backend is offline, until the sandbox is switched off again.
 
 Use the page's own switch to turn the sandbox on.
+
+### `sandbox off` from a terminal, then a restart of the desktop
+
+The desktop keeps the profile's route to the launcher until **Switch back** is pressed on the page.
+If the desktop is restarted before that, the profile does not load, and neither does its page: the
+desktop waits for a launcher that is gone. Seen with Hermes desktop 1.1.2 on macOS.
+
+Turn the sandbox off with the page's switch, or press **Switch back** before you quit the desktop.
 
 ### A switch-on that ended before it finished
 

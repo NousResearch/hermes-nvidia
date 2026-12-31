@@ -23,9 +23,10 @@ and ``turn_on`` re-runs it and refuses with the same reason.
 2. Wait until the launcher answers and its sandbox runs, and take a one-time undo ticket from it. Any
    failure here undoes 1; nothing was marked.
 3. Mark the profile LAST, right before answering, then ask a running host gateway to drop it at once
-   (else its 30 s rescan does). From now on the host refuses to run it, so the desktop can never route
-   the profile to a host backend while the sandbox owns it; and since the desktop applies its override
-   the moment ``prepare`` resolves, the host refuses the profile only for that apply (~1 s).
+   (else its 30 s rescan does); the page's route asks a moment after its answer
+   (``host_drop_after_answer``). From now on the host refuses to run it, so the desktop can never route the
+   profile to a host backend while the sandbox owns it; and since the desktop applies its override the
+   moment ``prepare`` resolves, the host refuses the profile only for that apply (~1 s).
 4. Return the launcher URL, its token and the undo ticket. The desktop routes the profile to the
    launcher; if it then refuses the URL or the set fails (or, on an older desktop without ``prepare``,
    the user cancels the confirm that follows), the page spends the ticket on the launcher's
@@ -163,6 +164,7 @@ OTHER_OFF_POLL = 0.25
 HANDBACK_TIMEOUT = 120.0
 SWITCH_OFF_TIMEOUT = 2 * HANDBACK_TIMEOUT + 120.0  # how long `hermes sandbox off` waits for a running launcher
 TICKET_TTL = 900.0  # the native confirm may sit open for a while
+DROP_AFTER_ANSWER = 2.0  # seconds; the desktop applies the answer of the page's route in about one
 # The longest one request of the page's switch-on is held, whatever it asks for: Hermes cuts a request to a
 # profile's plugin host after 60 seconds.
 REQUEST_WAIT_MAX = 25.0
@@ -324,6 +326,20 @@ def _host_gateway(verb: str, layout) -> Optional[dict]:
 def host_drop(layout) -> Optional[dict]:
     """After marking: the host gateway stops serving the profile at once."""
     return _host_gateway("unserve", layout)
+
+
+def host_drop_after_answer(layout) -> None:
+    """``host_drop`` for the page's route, ``DROP_AFTER_ANSWER`` seconds from now. A Hermes that serves several
+    profiles runs that route in the profile's plugin host and ends this process when it drops the profile: asked
+    inside the request, the page got an error in place of the launcher's address, for a sandbox that ran. The marker
+    already keeps Hermes from starting anything for the profile. A profile switched off again meanwhile is left."""
+    def drop() -> None:
+        if is_marked(layout):
+            host_drop(layout)
+
+    timer = threading.Timer(DROP_AFTER_ANSWER, contextvars.copy_context().run, args=(drop,))
+    timer.daemon = True  # a process that ends first leaves it to the gateway's rescan
+    timer.start()
 
 
 def host_serve(layout) -> Optional[dict]:
@@ -503,14 +519,16 @@ def _stop_service(layout, service: LoginService, port: Optional[int], token: Opt
 def turn_on(layout, *, handback_answer: Optional[str] = None, handback_seen: Optional[dict] = None, runtime=None,
             manager: Callable = manager_for, environ: Optional[dict] = None,
             timeout: float = READY_TIMEOUT, make_driver: Optional[Callable] = None,
-            sleep: Callable[[float], None] = time.sleep) -> dict:
+            sleep: Callable[[float], None] = time.sleep, drop: Optional[Callable] = None) -> dict:
     """Start *layout*'s launcher as a login service, wait for its sandbox, mark the profile. Returns
     what the page hands to ``host.setProfileBackend`` plus a one-time undo ticket. *handback_answer*
     (``"revert"``, ``"keep"`` or None) answers the list of a last session that ended without a review
     (``previous_session``); with such changes and no answer ``HandbackNeeded`` is raised and nothing was
-    changed. *handback_seen* is ``{row id: state}`` of the rows the user was shown, for a ``keep``."""
+    changed. *handback_seen* is ``{row id: state}`` of the rows the user was shown, for a ``keep``. *drop* tells
+    the host gateway about the mark (default ``host_drop``)."""
     return _finish(_start(layout, handback_answer=handback_answer, handback_seen=handback_seen, runtime=runtime,
-                          manager=manager, environ=environ, timeout=timeout, make_driver=make_driver, sleep=sleep))
+                          manager=manager, environ=environ, timeout=timeout, make_driver=make_driver, sleep=sleep),
+                   drop=drop)
 
 
 @dataclass
@@ -612,7 +630,7 @@ def _start(layout, *, handback_answer: Optional[str] = None, handback_seen: Opti
     return _Started(layout, service, port, token, status, handed_back, note, baseline["taken"], sleep)
 
 
-def _finish(started: _Started) -> dict:
+def _finish(started: _Started, *, drop: Optional[Callable] = None) -> dict:
     """The second part of a switch-on (steps 3 and 4): take the undo ticket, mark the profile, tell the host
     gateway, and return the answer. Short, so the page's route runs it inside the request it answers. A failure
     undoes the whole switch-on."""
@@ -627,7 +645,7 @@ def _finish(started: _Started) -> dict:
         # apply, never while a dialog is open.
         mark(layout)
         marked = True
-        host_drop(layout)
+        (drop or host_drop)(layout)
     except BaseException:
         _undo(layout, service, port, token, marked, started.sleep, started.taken)
         raise
@@ -641,7 +659,8 @@ def _undo(layout, service: LoginService, port: int, token: str, marked: bool, sl
     """Take a switch-on back: the service stopped, the pins released, the home put back, the definition, the
     record and the registration removed, and the marker cleared last when this switch-on set it (*marked*).
     *taken*: this switch-on recorded the baseline (an older one that was still open is not its to end)."""
-    _each(lambda: _stop_service(layout, service, port, token, sleep), lambda: pins.release(layout),
+    _each(lambda: _stop_service(layout, service, port, token, sleep), lambda: _return_left_chats(layout),
+          lambda: pins.release(layout),
           *([lambda: _hand_back_undone(layout)] if taken else []),
           lambda: remove_definition(layout), lambda: _forget_start(layout, sleep), service.uninstall,
           *([lambda: clear_marker(layout), lambda: host_serve(layout)] if marked else []))
@@ -946,7 +965,7 @@ class Starts:
                 return job.answer
             job.state = "finishing"  # the sandbox runs, and this request is the one that takes the answer
         try:
-            answer = _finish(job.started)
+            answer = _finish(job.started, drop=host_drop_after_answer)
         except BaseException as exc:
             self._over(key, job, error=exc if isinstance(exc, Exception) else SwitchError(NOT_FINISHED, 409))
             raise
@@ -1202,6 +1221,24 @@ def _launcher_gone(layout, lock: LauncherLock, sleep: Callable[[float], None],
     raise SwitchError(not_stopped(layout, "its launcher is still running"), 502)
 
 
+def _return_chats(layout, driver) -> None:
+    """macOS: the chats of a session that ended without its launcher come back (``chat_store.py``)."""
+    back = getattr(driver, "return_chats", None)
+    if back is not None:
+        back(layout.home, layout.state_dir)
+
+
+def _return_left_chats(layout) -> None:
+    """``_return_chats`` for a switch-on that is undone: nothing to do unless its launcher could not."""
+    from . import chat_store
+
+    if chat_store.away(layout.state_dir) or chat_store.linked(layout.home, layout.state_dir):
+        from ..launcher_cli import make_driver
+        from .spec import load_spec
+
+        _return_chats(layout, make_driver(load_spec(layout)))
+
+
 def _leftover_gone(layout) -> bool:
     """A switch-off without its launcher: end the sandbox this profile still has on its gateway. Returns once the
     sandbox is gone from it (True when there was one to delete); a gateway the driver knows to have ended has
@@ -1213,8 +1250,11 @@ def _leftover_gone(layout) -> bool:
         from ..launcher_cli import make_driver
         from .spec import load_spec
 
-        drop = getattr(make_driver(load_spec(layout)), "drop_leftover", None)
-        return bool(drop(layout.name)) if drop is not None else False
+        driver = make_driver(load_spec(layout))
+        drop = getattr(driver, "drop_leftover", None)
+        dropped = bool(drop(layout.name)) if drop is not None else False
+        _return_chats(layout, driver)
+        return dropped
     except Exception as exc:
         why = " ".join(_why(exc).split())[:300]
         log.warning("the sandbox of profile %s could not be stopped: %s", layout.name, why)
@@ -1442,7 +1482,9 @@ def drop_leftover(layout, driver) -> bool:
     if drop is None:
         return False
     try:
-        return bool(drop(layout.name))
+        dropped = bool(drop(layout.name))
+        _return_chats(layout, driver)
+        return dropped
     except Exception as exc:
         raise SwitchError(f"A sandbox from the last session is still running and couldn't be stopped: {_why(exc)}",
                           502) from None

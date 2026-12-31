@@ -56,7 +56,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
-from . import held, usage_data
+from . import chat_store, engine, held, linux_runtime, usage_data
 from . import categories
 from .credential_sink import PLACEMENTS, PROTOCOLS, CredentialDecl, Endpoint
 from .driver import DriverUnavailable, LaunchRequest, NotSupported, PolicyRefused, ProposalChanged, SandboxDriver
@@ -113,14 +113,15 @@ class OpenShellConfig:
     ocsf_json: bool = True
     # The container engine CLI the gateway's driver runs on (docker or podman): reads the supervisor's
     # stderr for the OCSF JSON archive. None: no archive (the gateway's log tail still works).
-    container_cli: Optional[str] = field(default_factory=lambda: shutil.which("docker") or shutil.which("podman"))
+    container_cli: Optional[str] = field(default_factory=lambda: engine.container_cli())
     run_as: tuple = field(default_factory=lambda: (str(os.getuid()), str(os.getgid())) if hasattr(os, "getuid")
                           else ("10000", "10000"))
     # The plugin-managed gateway of this Hermes root (gateway_service.py), used when the spec names no
     # gateway: the driver installs, starts and health-checks it before it creates a sandbox.
     managed_root: Optional[Path] = None
     managed_image: bool = False  # the locally built base image (base_image.py) instead of a spec image
-    sdk_path: Optional[Path] = None  # the managed OpenShell SDK (Linux), appended to sys.path
+    sdk_path: Optional[Path] = None  # the managed OpenShell SDK (Linux, macOS), appended to sys.path
+    driver_kind: str = "docker"  # the gateway's compute driver: the key of a sandbox's driver_config
 
     @property
     def gateway_dir(self) -> Path:
@@ -178,6 +179,8 @@ def ensure_managed(cfg: OpenShellConfig, **kwargs) -> Optional[dict]:
     info = ensure_gateway(cfg.managed_root, container_cli=cfg.container_cli, base_image=cfg.managed_image, **kwargs)
     cfg.gateway, cfg.config_home, cfg.cli, cfg.sdk_path = info["gateway"], Path(info["config_home"]), \
         Path(info["cli"]), info.get("sdk_path")
+    if info.get("kind") in engine.ENGINES:
+        cfg.driver_kind = info["kind"]
     if cfg.managed_image and info.get("image"):
         cfg.image = info["image"]
     return info
@@ -331,9 +334,12 @@ class HostRuntime:
     env_dir: Path  # the selected dependency environment (a PM generation dir, or the venv itself)
     prefix: Path  # the base Python installation (stdlib) the venv points at
     store: Optional[Path] = None  # Hermes's tool store (HERMES_RUNTIME_DIR)
+    in_image: bool = False  # a Mac: every path is one of the image, and nothing is mounted (linux_runtime.py)
 
     def mount_paths(self) -> list[Path]:
         """The smallest set of directories that holds every runtime path (nested ones dropped)."""
+        if self.in_image:
+            return []
         paths = sorted({p for p in (self.code_dir, self.env_dir, self.prefix, self.store) if p is not None},
                        key=lambda p: (len(p.parts), str(p)))
         out: list[Path] = []
@@ -341,6 +347,13 @@ class HostRuntime:
             if not any(p == q or q in p.parents for q in out):
                 out.append(p)
         return out
+
+
+def image_runtime() -> HostRuntime:
+    """The runtime of a Mac's sandbox: this Hermes for Linux, inside the image (``linux_runtime``)."""
+    return HostRuntime(python=linux_runtime.image_python(), real_python=linux_runtime.image_real_python(),
+                       code_dir=linux_runtime.IMAGE_CODE, env_dir=linux_runtime.IMAGE_VENV,
+                       prefix=linux_runtime.IMAGE_PYTHON_HOME, in_image=True)
 
 
 def host_runtime(request: LaunchRequest) -> HostRuntime:
@@ -469,14 +482,21 @@ def _record_made(home: Path, state_dir: Path, name: str) -> None:
         log.warning("could not add %s to the record of switch-on", name, exc_info=True)
 
 
-def plan_mounts(request: LaunchRequest, masks: dict, runtime: Optional[HostRuntime] = None) -> MountPlan:
+def plan_mounts(request: LaunchRequest, masks: dict, runtime: Optional[HostRuntime] = None, *,
+                case_blind: Optional[bool] = None) -> MountPlan:
     """Grants (host paths) -> same-path bind mounts plus Landlock paths.
 
     The host's Hermes runtime (source tree, dependency environment, store Python) is mounted
     read-only at its host paths; the launcher's box dirs (Windows TEMP and friends) are not mounted.
     Read-only grants and denials matter where they sit inside a read-write mount (plugin dirs, the
     default profile's install tree, credential stores), plus read-only folders the user granted.
+
+    *case_blind* (default: on a Mac): the profile lies on a file system that takes ``KEY`` for ``key``. A mount over
+    a folder hides it under every spelling, since Linux keeps one entry per folder. A mount over a file hides that
+    spelling alone, and the file opens under another. So a credential file that only such a mount would hide
+    refuses the start.
     """
+    case_blind = engine.on_mac() if case_blind is None else case_blind
     plan = MountPlan()
     skip = Path(request.config_dir)
     rw_roots = [p for p in request.grants.readwrite if not _under(Path(p), [skip])]
@@ -534,6 +554,9 @@ def plan_mounts(request: LaunchRequest, masks: dict, runtime: Optional[HostRunti
         add(path, path, True)
         plan.read_only.append(str(path))
         plan.runtime.append(str(path))
+    if runtime is not None and runtime.in_image:
+        plan.read_only.append(str(linux_runtime.IMAGE_ROOT))
+        plan.runtime.append(str(linux_runtime.IMAGE_ROOT))
     if runtime is not None:
         # Login shells (the agent terminal's environment snapshot, `openshell sandbox exec`) start from the image's
         # /etc/profile, which resets PATH and drops the runtime put first on the backend's PATH: python and hermes
@@ -576,6 +599,10 @@ def plan_mounts(request: LaunchRequest, masks: dict, runtime: Optional[HostRunti
         if path.is_dir() and not path.is_symlink():
             add(masks["dir"], path, True)
         elif path.exists() or path.is_symlink():
+            if case_blind:
+                raise DriverUnavailable(f"{path} holds a credential, and on a Mac the sandbox could read it under "
+                                        "another spelling of its name. Move the file out of the profile folder, then "
+                                        "turn the sandbox on again.")
             add(masks["json"] if path.suffix == ".json" else masks["file"], path, True)
         else:
             plan.unmasked_absent.append(str(path))
@@ -2404,6 +2431,19 @@ def refusal_row(record: dict) -> Optional[dict]:
 # refused connections: the record was in the verdict file 0.003 to 0.015 s after OpenShell's own time for the refusal
 # (median 0.006 s). 0.1 s leaves room for a busy launcher and stays unnoticed on a call that reached its site.
 REFUSALS_SETTLE = 0.1
+# On a Mac the record comes out of the engine's virtual machine. Measured with Podman over 90 records: median 0.21 s,
+# at most 0.46 s.
+REFUSALS_SETTLE_MAC = 1.0
+def _no_grpc_fork_handlers() -> None:
+    """macOS, before gRPC is loaded: its fork handlers stay off. They are for a child that goes on using gRPC. Every
+    child of this process runs another program at once, and with the handlers on, a program started while a call to a
+    gateway that has just gone is open can hold the whole process for about a minute (grpcio 1.86): a switch-off then
+    looked dead to the page. A value the user has set is kept."""
+    if engine.on_mac():
+        os.environ.setdefault("GRPC_ENABLE_FORK_SUPPORT", "0")
+
+
+DELETE_STALL = 20.0  # seconds; a delete that works takes about one
 
 
 class AuditArchive:
@@ -2546,6 +2586,7 @@ class GatewayApi:
             # The managed SDK (openshell_install): appended, so the Hermes environment's packages win.
             sys.path.append(str(cfg.sdk_path))
         try:
+            _no_grpc_fork_handlers()
             import grpc
             from google.protobuf import json_format, struct_pb2, timestamp_pb2
             from openshell import SandboxClient, TlsConfig
@@ -2782,6 +2823,8 @@ class OpenShellDriver(CredentialSinkMixin, SandboxDriver):
         self._cached: Optional[int] = None
         self._checked = 0.0
         self._starting = False  # ``start`` is under way (see ``exit_code``)
+        self._chats: Optional[chat_store.ChatStore] = None  # a Mac: where the profile's chats are (chat_store.py)
+        self._gateway_pid: Optional[int] = None  # a Mac: the gateway this sandbox started with (``_gateway_replaced``)
         self._runtime: Optional[HostRuntime] = None
         self._binaries: tuple = tuple(cfg.binaries)
         self._audit: Optional[AuditArchive] = None
@@ -2878,8 +2921,39 @@ class OpenShellDriver(CredentialSinkMixin, SandboxDriver):
             return False
         for name in names:
             self._note(f"deleting leftover sandbox {name} before the profile's folder is reviewed")
-            self.api.delete_sandbox(name, timeout=120)
+            self._delete(name, 120)
         return bool(names)
+
+    def _chat_store(self, home, state_dir) -> chat_store.ChatStore:
+        return chat_store.ChatStore(home, state_dir, self.cfg.container_cli, self.cfg.image,
+                                    linux_runtime.image_python(), run=self._run, note=self._note,
+                                    take_out=lambda path: held.quarantine(Path(state_dir), path))
+
+    def return_chats(self, home, state_dir) -> bool:
+        """After ``drop_leftover``, for a session whose launcher is gone: the chats a Mac's sandbox left in the
+        virtual machine go back into the profile. Raises when they cannot."""
+        if not engine.on_mac() or not (chat_store.away(state_dir) or chat_store.linked(home, state_dir)):
+            return False
+        self._ensure_managed()  # names the image the copy runs in
+        return self._chat_store(home, state_dir).give_back()
+
+    def _delete(self, name: str, timeout: float) -> None:
+        """Delete sandbox *name* through the gateway. On a Mac a gateway that was started again can hold the sandbox
+        as ``Deleting`` while its container is still there: OpenShell v0.1.9 then accepts every delete and asks the
+        engine for none. When a delete has not finished after ``DELETE_STALL`` seconds the containers are ended
+        here, by the sandbox's name as in ``stop``; the gateway sees them go and drops its record."""
+        if not engine.on_mac():
+            self.api.delete_sandbox(name, timeout=timeout)
+            return
+        try:
+            self.api.delete_sandbox(name, timeout=min(timeout, DELETE_STALL))
+        except Exception as exc:
+            if self._gateway.down() is not None:
+                raise
+            self._note(f"delete {name} stalled ({exc}); its containers are ended directly")
+            if not self._remove_containers(name):
+                raise
+            self.api.delete_sandbox(name, timeout=timeout)
 
     def _gone_without_gateway(self, name: str) -> bool:
         """After a question the gateway did not answer: whether sandbox *name* is known to be gone all the same.
@@ -2919,8 +2993,21 @@ class OpenShellDriver(CredentialSinkMixin, SandboxDriver):
     def _start(self, request: LaunchRequest) -> None:
         if request.home is None or not request.inner_port or not request.inner_token:
             raise RuntimeError("the OpenShell driver needs the profile home, inner port and inner token")
-        runtime = host_runtime(request)  # refuses before anything is created
+        if engine.on_mac():
+            # Named before anything can fail: a stop after a failed start looks for chats a last session left.
+            self._chats = self._chat_store(request.home, request.config_dir)
+            if self.cfg.managed_root is None or not self.cfg.managed_image:
+                raise DriverUnavailable("on macOS the sandbox runs on the plugin's own gateway and image; remove "
+                                        "openshell.gateway and openshell.image from this profile's spec.yaml")
+            runtime = image_runtime()
+            engine.wait_for(self.cfg.container_cli, run=self._run)  # at login the engine may still be starting
+        else:
+            runtime = host_runtime(request)  # refuses before anything is created
         self._ensure_managed()  # the shared gateway is healthy before a sandbox is created on it
+        if engine.on_mac():
+            from .gateway_service import gateway_pid
+
+            self._gateway_pid = gateway_pid(self.cfg.managed_root)
         self._request, self._final_code, self._cached, self._checked = request, None, None, 0.0
         self._log = open(request.log_path, "ab")
         profile = request.profile or request.sandbox_id
@@ -2929,7 +3016,7 @@ class OpenShellDriver(CredentialSinkMixin, SandboxDriver):
         # sandbox is never deleted, whatever its name (``leftover_names``).
         for leftover in leftover_names(profile, self.api.sandbox_state, other_profiles(profile)):
             self._note(f"deleting leftover sandbox {leftover}")
-            self.api.delete_sandbox(leftover, timeout=120)
+            self._delete(leftover, 120)
         self._adopt_archive(Path(request.config_dir) / "audit", folded_sandbox_name(profile), name)
         self._name, self._runtime = name, runtime
         # Website rules and model keys are usable by Hermes's interpreter (and, through OpenShell's
@@ -2938,7 +3025,13 @@ class OpenShellDriver(CredentialSinkMixin, SandboxDriver):
         self._model_overrides = loopback_model_override(request, self._served_for(request), self._managed_lock)
         self._network_settings = sandbox_network_settings(request)
         self._hold(request)
+        if engine.on_mac():
+            self._chats = self._chat_store(request.home, request.config_dir)  # with the image known by now
+            self._chats.take()
         self._plan = plan_mounts(request, ensure_masks(Path(request.config_dir)), runtime)
+        if self._chats is not None:
+            self._plan.mounts.append(chat_store.mount(request.config_dir))
+            self._plan.read_write.append(str(chat_store.folder(request.config_dir)))
         providers = self._register_providers(request)
         network = request.network
         if network.get("egress") == "allow":
@@ -2970,18 +3063,18 @@ class OpenShellDriver(CredentialSinkMixin, SandboxDriver):
             # hears of a refusal as it happens and copies it into the verdict file (``recent_refusals``): the hook
             # looks there when a program call that named a host did not fail (sandbox_hook.py, ``REFUSALS_ENV``),
             # for as long as a record can trail the refusal here.
-            env["HERMES_SANDBOX_REFUSALS"] = str(REFUSALS_SETTLE)
+            env["HERMES_SANDBOX_REFUSALS"] = str(REFUSALS_SETTLE_MAC if engine.on_mac() else REFUSALS_SETTLE)
         rw_folders = [f["path"] for f in request.folders if f.get("access") == "rw"]
         if rw_folders:
             env["TERMINAL_CWD"] = str(rw_folders[0])
         spec = {
             "environment": env,
-            "template": {"image": self.cfg.image, "driver_config": {"docker": {"mounts": self._plan.mounts}}},
+            "template": {"image": self.cfg.image, "driver_config": {self.cfg.driver_kind: {"mounts": self._plan.mounts}}},
             "policy": self._launch_policy,
             "providers": [p["name"] for p in providers],
             # The start-up step first when the profile has a sign-in (``request.step``): it writes the stand-in
             # sign-in store and then becomes this command.
-            "command": [*[str(part) for part in request.step],
+            "command": [*([str(runtime.python), *map(str, request.step[1:])] if request.step else []),
                         str(runtime.python), "-m", "hermes_cli.main", "serve", "--isolated", "--host", "127.0.0.1",
                         "--port", str(self.cfg.serve_port), "--skip-build"],
         }
@@ -3105,7 +3198,7 @@ class OpenShellDriver(CredentialSinkMixin, SandboxDriver):
                 self._gone = self._remove_containers()
             elif self._name is not None:
                 try:
-                    self.api.delete_sandbox(self._name, timeout=max(timeout, 60.0))
+                    self._delete(self._name, max(timeout, 60.0))
                 except Exception as exc:
                     # It may still run: nothing it must not read goes back under its name. Unless the gateway
                     # is not there at all: then its containers are ended here, as above.
@@ -3119,6 +3212,14 @@ class OpenShellDriver(CredentialSinkMixin, SandboxDriver):
                            + (f" ({self._audit.error})" if self._audit.error else ""))
             self._quarantine()
             self._release()
+            if self._gone and self._chats is not None:
+                try:
+                    self._chats.give_back()
+                except Exception as exc:
+                    # The newest chats are in the virtual machine: the profile stays switched on, and the next
+                    # stop or start goes on from there.
+                    self._gone = False
+                    self._note(f"the chats could not be brought back: {exc}")
         finally:
             self._final_code = self._cached if self._cached is not None else 0
             self._request = None
@@ -3135,7 +3236,19 @@ class OpenShellDriver(CredentialSinkMixin, SandboxDriver):
     def gateway_lost(self) -> bool:
         """The gateway is gone, or it came back a moment ago and the sandbox it had has ended."""
         return self._request is not None and (
-            self._gateway.lost or (self._cached is not None and self._gateway.back()))
+            self._gateway.lost or (self._cached is not None and (self._gateway.back() or self._gateway_replaced())))
+
+    def _gateway_replaced(self) -> bool:
+        """The sandbox has ended: whether it ended with its gateway. launchd starts a gateway that died again at
+        once, often between two looks at it, so on a Mac its process is compared with the one the sandbox started
+        with. Asked once per sandbox."""
+        before, self._gateway_pid = self._gateway_pid, None
+        if before is None:
+            return False
+        from .gateway_service import gateway_pid
+
+        now = gateway_pid(self.cfg.managed_root)
+        return now is not None and now != before
 
     def _gateway_away(self) -> bool:
         """At a stop: True when the last look at the sandbox got no answer and nothing listens at the gateway's
@@ -3155,14 +3268,18 @@ class OpenShellDriver(CredentialSinkMixin, SandboxDriver):
         cli = self.cfg.container_cli
         if not cli:
             return False
-        listing = [cli, "ps", "-a", "-q", "--no-trunc", "--filter", f"label=openshell.ai/sandbox-name={name}",
-                   "--filter", f"label=openshell.ai/sandbox-namespace={self.cfg.gateway}"]
+        podman = engine.on_mac() and Path(cli).name == "podman"
+        listing = [cli, "ps", "-a", "--no-trunc", "--filter", f"label=openshell.ai/sandbox-name={name}",
+                   *(["--format", "json"] if podman else
+                     ["-q", "--filter", f"label=openshell.ai/sandbox-namespace={self.cfg.gateway}"])]
         try:
             for attempt in (1, 2):
                 done = self._run(listing, capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
                 if done.returncode != 0:
                     return False
-                ids = (done.stdout or "").split()
+                ids = self._own_podman_ids(done.stdout) if podman else (done.stdout or "").split()
+                if ids is None:
+                    return False
                 if not ids:
                     return True
                 if attempt == 1:
@@ -3172,6 +3289,26 @@ class OpenShellDriver(CredentialSinkMixin, SandboxDriver):
         except (OSError, subprocess.SubprocessError) as exc:
             self._note(f"the containers of sandbox {name} could not be removed: {exc}")
         return False
+
+    def _own_podman_ids(self, listed: Optional[str]) -> Optional[list]:
+        """The containers of a ``podman ps --format json`` that this Hermes root's gateway made. OpenShell's Podman
+        driver leaves the namespace label empty, so a gateway is told by the program it mounts into each of its
+        containers, which lies in its own folder. None when a container does not say: it may be this gateway's."""
+        from .gateway_service import gateway_dir
+
+        if self.cfg.managed_root is None:
+            return None
+        own, ids = Path(os.path.realpath(gateway_dir(self.cfg.managed_root))), []
+        try:
+            for entry in json.loads(listed or "[]") or []:
+                source = (entry.get("Labels") or {}).get("openshell.ai/runtime-binary-source")
+                if not source:
+                    return None
+                if own in Path(os.path.realpath(source)).parents:
+                    ids.append(str(entry["Id"]))
+        except (ValueError, AttributeError, KeyError, TypeError):
+            return None
+        return ids
 
     def _take_out(self, path: Path) -> Path:
         target = held.quarantine(Path(self._request.config_dir), path)

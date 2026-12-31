@@ -24,6 +24,7 @@ import hashlib
 import json
 import os
 import plistlib
+import re
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -41,7 +42,8 @@ _CARRIED_ENV = ("HERMES_RUNTIME_DIR", "HERMES_SHARED_AUTH_DIR", "HERMES_DISABLE_
                 "HERMES_GATEWAY_LOCK_DIR", "OPENSHELL_BUSYBOX", "OPENSHELL_WXC_EXEC_PATH",
                 "PYTHONUTF8", "PYTHONIOENCODING",
                 # the managed OpenShell gateway (gateway_service.py): Windows build dir, fixed port
-                "HERMES_OPENSHELL_BUILD_DIR", "HERMES_OPENSHELL_GATEWAY_PORT")
+                "HERMES_OPENSHELL_BUILD_DIR", "HERMES_OPENSHELL_GATEWAY_PORT",
+                "HERMES_OPENSHELL_ENGINE")  # macOS: Docker or Podman, when both are there (engine.py)
 
 BOOTSTRAP = '''\
 """Starts one profile's sandbox launcher for the OS login service (written by the openshell plugin).
@@ -560,7 +562,12 @@ class LaunchAgent(LoginService):
             plistlib.dump(self.plist(), fh)
 
     def start(self) -> None:
-        if self._run("launchctl", "print", f"{self.domain}/{self.label}", check=False).returncode != 0:
+        loaded = self._run("launchctl", "print", f"{self.domain}/{self.label}", check=False)
+        if loaded.returncode == 0 and "state = running" not in (loaded.stdout or ""):
+            # Left loaded by a launcher that removed itself (``uninstall``): launchd would run the old definition.
+            self.stop()
+            loaded = self._run("launchctl", "print", f"{self.domain}/{self.label}", check=False)
+        if loaded.returncode != 0:
             self._run("launchctl", "bootstrap", self.domain, str(self.plist_path))
         self._run("launchctl", "kickstart", f"{self.domain}/{self.label}")
 
@@ -568,7 +575,11 @@ class LaunchAgent(LoginService):
         return self._run("launchctl", "bootout", f"{self.domain}/{self.label}", check=False).returncode == 0
 
     def uninstall(self) -> None:
-        self.stop()
+        # A launcher removing its own agent (the switch's off route) must not have launchd end it mid-request: the
+        # profile would stay marked. Only the file goes; the launcher exits cleanly right after, which launchd
+        # does not restart, and at the next login there is no file to load.
+        if os.environ.get("XPC_SERVICE_NAME") != self.label:
+            self.stop()
         self.plist_path.unlink(missing_ok=True)
         self._after_uninstall()
 
@@ -577,6 +588,12 @@ class LaunchAgent(LoginService):
             return "absent"
         result = self._run("launchctl", "print", f"{self.domain}/{self.label}", check=False)
         return "running" if result.returncode == 0 and "state = running" in (result.stdout or "") else "stopped"
+
+    def pid(self) -> Optional[int]:
+        """The process launchd runs for this service; None when it runs none or does not say."""
+        result = self._run("launchctl", "print", f"{self.domain}/{self.label}", check=False)
+        found = re.search(r"^\s*pid = (\d+)$", result.stdout or "", re.MULTILINE) if result.returncode == 0 else None
+        return int(found.group(1)) if found else None
 
 
 def manager_for(defn: ServiceDefinition, runner: Runner = subprocess.run, platform: Optional[str] = None) -> LoginService:

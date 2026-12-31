@@ -1,0 +1,59 @@
+# The Linux Hermes a Mac's sandbox runs (launcher/linux_runtime.py), on top of the sandbox base image.
+# A Linux computer mounts its own Hermes runtime into the sandbox. A Mac's interpreter and packages are Mach-O
+# files no Linux container can run, and the app keeps them in /Applications, which the engines' virtual machines
+# do not share. So the same Hermes is put together for Linux here: the source tree as it is installed, and the
+# packages its own uv.lock names (uv checks every download against the hashes in that file).
+# The dependency layer depends on deps/ alone, so an edit in the source tree does not install the packages again.
+ARG BASE
+ARG UV
+FROM ${UV} AS uv
+
+# Some packages have no wheel for Linux on Arm. They are compiled in a stage of its own: the sandbox gets no compiler.
+FROM ${BASE} AS packages
+ARG PYTHON_VERSION
+ARG EXTRAS=
+USER root
+RUN apt-get -o Acquire::Retries=3 update \
+ && apt-get -o Acquire::Retries=3 install -y --no-install-recommends build-essential
+COPY --from=uv /uv /usr/local/bin/uv
+COPY deps/ /tmp/deps/
+# The interpreter is moved to a path without its version, so the launcher knows it without asking the image:
+# OpenShell's website rules name the resolved executable.
+RUN set -eu; \
+    export UV_CACHE_DIR=/tmp/uv-cache UV_LINK_MODE=copy UV_PROJECT_ENVIRONMENT=/opt/hermes/venv; \
+    mkdir -p /opt/hermes; \
+    uv python install --no-bin --install-dir /tmp/pythons "$PYTHON_VERSION"; \
+    mv "$(find /tmp/pythons -mindepth 1 -maxdepth 1 -type d -name 'cpython-*')" /opt/hermes/python; \
+    cd /tmp/deps; \
+    set --; for extra in $EXTRAS; do set -- "$@" --extra "$extra"; done; \
+    uv sync --frozen --no-dev --no-install-project --python /opt/hermes/python/bin/python3 "$@"; \
+    chmod -R a+rX,go-w /opt/hermes; \
+    rm -rf /tmp/uv-cache /tmp/pythons
+
+FROM ${BASE}
+USER root
+COPY --from=packages /opt/hermes/ /opt/hermes/
+COPY code/ /opt/hermes/code/
+# OpenShell denies setpriority to everything in a sandbox, and Hermes starts each command of the agent with
+# "nice -n 10". The real nice would run it too, after a warning in its output; this one only runs it. It is written
+# out here, not copied from a file: a running Hermes that has the plugin's older code can then still build this.
+RUN printf '%s\n' \
+    '#!/bin/sh' \
+    'while [ $# -gt 0 ]; do' \
+    '    case "$1" in' \
+    '        -n|--adjustment) shift; [ $# -eq 0 ] || shift ;;' \
+    '        -n*|--adjustment=*|-[0-9]*|--[0-9]*|-+[0-9]*) shift ;;' \
+    '        --) shift; break ;;' \
+    '        *) break ;;' \
+    '    esac' \
+    'done' \
+    '[ $# -gt 0 ] || { echo 0; exit 0; }' \
+    'exec "$@"' \
+    > /usr/bin/nice \
+ && chmod 0755 /usr/bin/nice
+RUN chmod -R a+rX,go-w /opt/hermes/code \
+ && printf '#!/bin/sh\nPYTHONPATH=/opt/hermes/code exec /opt/hermes/venv/bin/python -m hermes_cli.main "$@"\n' \
+    > /opt/hermes/venv/bin/hermes \
+ && chmod 0755 /opt/hermes/venv/bin/hermes
+WORKDIR /sandbox
+USER hermes

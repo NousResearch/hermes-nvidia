@@ -105,7 +105,8 @@ def _remove_stale(cli: str, keep: str, run) -> None:
     done = run([cli, "images", "--filter", f"label={LABEL_MANAGED}=1", "--format", "{{.Repository}}:{{.Tag}}"],
                capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
     for ref in (done.stdout or "").split():
-        if ref != keep and not ref.endswith(":<none>"):
+        # Podman lists an image built here as ``localhost/<name>``: the one just built is not an older one.
+        if ref.removeprefix("localhost/") != keep and not ref.endswith(":<none>"):
             run([cli, "image", "rm", ref], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
 
 

@@ -91,3 +91,29 @@ def test_a_failed_teardown_never_hands_the_profile_to_the_host(env, monkeypatch,
 def test_no_host_gateway_or_old_core_is_fine(env, monkeypatch):  # noqa: F811
     monkeypatch.setitem(sys.modules, "gateway.control_socket", None)  # import fails
     assert SW.host_serve(env["layout"]) is None and SW.host_drop(env["layout"]) is None
+
+
+def test_the_pages_route_answers_before_the_host_drops_the_profile(env, gateway_calls, monkeypatch):  # noqa: F811
+    """A Hermes that serves several profiles runs the route in the profile's plugin host and ends it when it drops
+    the profile: the drop comes after the answer, and not at all for a profile switched off again meanwhile."""
+    log, timers = env["log"], []
+
+    class Timer:
+        def __init__(self, seconds, call, args=()):
+            assert seconds == SW.DROP_AFTER_ANSWER > 0
+            self.fire = lambda: call(*args)
+
+        def start(self):
+            timers.append(self)
+
+    real_on = SW.turn_on
+    monkeypatch.setattr(SW, "turn_on", lambda *a, **k: real_on(*a, drop=SW.host_drop_after_answer, **k))
+    monkeypatch.setattr(SW.threading, "Timer", Timer)
+    _on(env)
+    assert log[-1] == "mark" and len(timers) == 1
+    monkeypatch.setattr(SW, "is_marked", lambda layout: False)
+    timers[0].fire()
+    assert log[-1] == "mark"
+    monkeypatch.setattr(SW, "is_marked", lambda layout: True)
+    timers[0].fire()
+    assert log[-1] == "host drop work"
